@@ -8,11 +8,14 @@
   },
   "reference": {
     "product": "Necrons: Disciples of the Nekrosor",
-    "contents_source": "box",
+    "contents_sources": ["box", "full_box"],
+    "release_date": "2026-11-27",
+    "release_source": "full_box",
     "contents": {
       "C’tan Shard of the Nightbringer": 1,
       "Nekrosor Ammentar": 1,
       "Ophydian Destroyers": 3,
+      "Plasmacyte": 1,
       "Canoptek Doomstalker": 1,
       "Necron Warriors": 10,
       "Canoptek Scarab Swarms": 3
@@ -23,7 +26,7 @@
       {"area": "워리어·둠스토커·디스트로이어·스캐럽의 장갑", "steps": "Runelord Brass → 홈과 패널 경계에 Reikland Fleshshade → 모서리에 Canoptek Alloy. 밝은 윗모서리에만 한 번 더 얇게 올린다."},
       {"area": "골격·관절·나이트브링어의 몸과 낫", "steps": "Leadbelcher → Nuln Oil로 그늘 → Leadbelcher와 Stormhost Silver를 섞어 중간 명암 → 날과 가장 밝은 모서리에 Stormhost Silver."},
       {"area": "나이트브링어의 망토", "steps": "Abaddon Black → Naggaroth Night로 넓게 명암 → 밝은 주름에 Xereus Purple → 가장 날카로운 주름에 Kakophoni Purple."},
-      {"area": "무기 코어·눈·아멘타르의 에너지부·나이트브링어의 번개", "steps": "Warpstone Glow → Moot Green → Moot Green과 Flash Gitz Yellow 혼합 → 발광 중심의 작은 점에 White Scar. 주변 표면에는 묽은 녹색 반사광을 좁게 올린다."},
+      {"area": "무기 코어·눈·전리세포·아멘타르의 에너지부·나이트브링어의 번개", "steps": "Warpstone Glow → Moot Green → Moot Green과 Flash Gitz Yellow 혼합 → 발광 중심의 작은 점에 White Scar. 주변 표면에는 묽은 녹색 반사광을 좁게 올린다."},
       {"area": "베이스와 테두리", "steps": "Astrogranite → Nuln Oil → Dawnstone 드라이브러시 → 테두리에 Abaddon Black."}
     ],
     "box_offers": [
@@ -47,6 +50,7 @@
     "sources": {
       "reveal": "https://www.warhammer-community.com/ko-kr/articles/17yaxs02/new-battleforce-boxes-revealed-for-warhammer-40000/",
       "box": "https://www.warhammer-community.com/en-gb/articles/rufkxsxw/sunday-preview-new-battleforce-boxes-muster-for-action/",
+      "full_box": "https://geekerygames.com/products/warhammer-40k-necrons-battleforce-disciples-of-the-nekrosor",
       "parade_ready": "https://www.warhammer-community.com/en-gb/articles/JA3jvK5b/citadel-colour-what-is-parade-ready/",
       "nightbringer": "https://www.warhammer-community.com/en-gb/articles/uzs2caoc/the-warhammer-community-team-paints-a-pair-of-spectacular-nightbringer-ctan-shards/",
       "szarekhan": "https://paintpad.app/recipes/17034-necron-szarekhan-dynasty",
