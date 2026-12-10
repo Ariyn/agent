@@ -70,9 +70,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	apiKey := configValue(dotenv, "OPENAI_API_KEY", "CODEX_API_KEY")
+	apiKey := configValue(dotenv, "OPENAI_API_KEY")
 	if apiKey == "" {
-		return errors.New("set OPENAI_API_KEY or CODEX_API_KEY in the environment or .env file")
+		return errors.New("set OPENAI_API_KEY in the environment or .env file")
 	}
 	if strings.ContainsFunc(apiKey, unicode.IsSpace) {
 		return errors.New("API key must be a single token")

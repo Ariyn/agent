@@ -13,7 +13,7 @@ import (
 )
 
 func TestDryRunUsesDotenvModelWithoutAPIKey(t *testing.T) {
-	for _, name := range []string{"OPENAI_MODEL", "CODEX_MODEL", "OPENAI_API_KEY", "CODEX_API_KEY"} {
+	for _, name := range []string{"OPENAI_MODEL", "CODEX_MODEL", "OPENAI_API_KEY"} {
 		t.Setenv(name, "")
 	}
 	envFile := filepath.Join(t.TempDir(), ".env")
@@ -38,8 +38,7 @@ func TestDryRunUsesDotenvModelWithoutAPIKey(t *testing.T) {
 }
 
 func TestAPIKeyPrecedence(t *testing.T) {
-	t.Setenv("OPENAI_API_KEY", "")
-	t.Setenv("CODEX_API_KEY", "shell-token")
+	t.Setenv("OPENAI_API_KEY", "shell-token")
 	envFile := filepath.Join(t.TempDir(), ".env")
 	if err := os.WriteFile(envFile, []byte("OPENAI_API_KEY=\"file#token\" # dev\nAGENT_API_TOKEN=unrelated\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -51,11 +50,11 @@ func TestAPIKeyPrecedence(t *testing.T) {
 	if len(values) != 1 || values["OPENAI_API_KEY"] != "file#token" {
 		t.Fatal("did not read only the quoted OpenAI environment key")
 	}
-	if got := configValue(values, "OPENAI_API_KEY", "CODEX_API_KEY"); got != "shell-token" {
+	if got := configValue(values, "OPENAI_API_KEY"); got != "shell-token" {
 		t.Fatal("process environment did not take precedence over .env")
 	}
-	t.Setenv("CODEX_API_KEY", "")
-	if got := configValue(values, "OPENAI_API_KEY", "CODEX_API_KEY"); got != "file#token" {
+	t.Setenv("OPENAI_API_KEY", "")
+	if got := configValue(values, "OPENAI_API_KEY"); got != "file#token" {
 		t.Fatal("did not fall back to .env")
 	}
 }

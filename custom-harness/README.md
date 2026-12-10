@@ -11,7 +11,7 @@ go -C custom-harness run ./cmd/harness -model gpt-6-luna -prompt 'Reply with onl
 go -C custom-harness run ./cmd/harness -model gpt-6-luna -prompt 'Reply with only OK.' -dry-run
 ```
 
-CLI는 현재 디렉터리의 `.env`를 읽는다. `custom-harness`에 `.env`가 없으면 저장소 루트의 `.env`를 사용한다. `-env-file`로 경로를 직접 지정할 수 있다. 키는 프로세스 환경을 먼저 확인하고, 각 위치에서 `OPENAI_API_KEY`, `CODEX_API_KEY` 순으로 찾는다. 모델은 `-model`, 프로세스 환경, `.env` 순으로 확인하며 환경과 파일에서는 `OPENAI_MODEL`, `CODEX_MODEL`을 지원한다.
+CLI는 현재 디렉터리의 `.env`를 읽는다. `custom-harness`에 `.env`가 없으면 저장소 루트의 `.env`를 사용한다. `-env-file`로 경로를 직접 지정할 수 있다. `OPENAI_API_KEY`는 프로세스 환경을 먼저 확인하고, 값이 없으면 `.env`에서 읽는다. 모델은 `-model`, 프로세스 환경, `.env` 순으로 확인하며 환경과 파일에서는 `OPENAI_MODEL`, `CODEX_MODEL`을 지원한다.
 
 기본 출력은 응답의 텍스트다. `-json`을 붙이면 토큰 사용량과 출력 항목이 담긴 API 응답 전체를 확인할 수 있다. `-instructions`로 기본 지침을 바꿀 수 있다.
 
