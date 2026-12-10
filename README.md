@@ -31,9 +31,23 @@ JS
 
 `POST /v1/run`은 `response`와 SDK의 `usage`를 반환합니다. 요청 본문은 최대 16 KiB이고, 인스턴스당 한 턴을 최대 120초 동안 실행합니다. 다른 턴이 실행 중이면 `503`을 반환합니다.
 
+## Playwright 도구 실험
+
+Codex는 표준 입출력(STDIO)으로 [Playwright MCP 서버](src/playwright-mcp.ts)를 시작합니다. MCP의 `tools/list`에서 `read_page`의 입력 스키마를 읽고, `tools/call`로 도구를 호출합니다.
+
+```sh
+PLAYWRIGHT_BROWSERS_PATH=0 pnpm exec playwright install --only-shell chromium
+```
+
+로컬 `.env`에 `PLAYWRIGHT_ORIGIN=https://example.com`을 추가하고 서비스를 다시 시작합니다. 위 HTTP 예시의 프롬프트를 “Playwright의 read_page로 https://example.com/을 열고 제목과 본문 첫 문장을 알려줘”로 바꿔 실행합니다.
+
+`read_page`는 `{ "url": "https://example.com/" }`을 받아 URL, 제목, 렌더링된 본문 텍스트, 본문이 잘렸는지를 반환합니다. 브라우저는 지정한 오리진의 GET과 HEAD 요청으로 동작하며, 리디렉션은 따라가지 않습니다. 실험이 켜진 경우 HTTP 응답의 `toolCalls`에 MCP 서버명, 도구명, 실행 상태가 포함됩니다.
+
 ## Docker로 실행
+
+아래 명령은 기본 에이전트 컨테이너를 실행합니다. Chromium을 사용하는 도구 실험은 위의 로컬 실행 절차를 따릅니다.
 
 ```sh
 docker build -t codex-agent:local .
-docker run --rm -p 127.0.0.1:8080:8080 --env-file .env -e HOST=0.0.0.0 codex-agent:local
+docker run --rm -p 127.0.0.1:8080:8080 --env-file .env -e HOST=0.0.0.0 -e PLAYWRIGHT_ORIGIN= codex-agent:local
 ```
