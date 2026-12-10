@@ -83,6 +83,22 @@ python3 test/fixtures/browser-board.py
 
 에이전트로 테스트할 때는 `PLAYWRIGHT_ORIGIN=http://127.0.0.1:8767`을 설정합니다. 예제 프롬프트는 “작업 보드에서 브라우저 검증 작업을 추가하고, 목록을 스크롤해 찾은 뒤 상세 화면에서 완료 처리해줘. 완료 필터와 실행 기록에서 결과를 확인해줘”입니다.
 
+## 검색 에이전트 평가
+
+[네크론 퍼레이드 레디 평가 사례](evals/necron-parade-ready.json)는 질문, 2026년 12월 10일 기준 조사 결과와 출처, 채점 기준을 담고 있습니다. 실행기는 질문만 에이전트에 보내고 응답 원문, 검색·브라우저 기록, 토큰 사용량, 지연을 JSON으로 저장합니다. `AGENT_API_TOKEN`은 실행 환경에 설정합니다.
+
+```sh
+python3 evals/run.py --label live-only --out /tmp/necron-live.json
+python3 evals/run.py --label live-playwright --out /tmp/necron-playwright.json
+python3 evals/run.py --replay /tmp/necron-live.json --out /tmp/necron-live-replayed.json
+```
+
+두 평가 사이에 서비스를 재시작해 첫 실행에서는 `PLAYWRIGHT_ORIGIN`을 비우고, 둘째 실행에서는 조사 대상 판매처의 오리진 하나를 설정합니다. 같은 모델·추론 수준·코드 버전을 사용하고, 가격과 재고가 바뀔 수 있으므로 같은 시간대에 반복합니다. `--url`로 별도 인스턴스의 `/v1/run`을 지정해도 됩니다. `--replay`는 네트워크 호출 없이 같은 사례 버전으로 자동 점검을 다시 계산합니다.
+
+제품명, 공식 도메인 링크, 검색·브라우저 호출 수는 자동으로 점검합니다. `review_pending`이면 사례의 네 항목을 각각 0~2점으로 채점하고 결과 JSON의 `manual_review`에 `{"score": 2, "evidence": "응답에서 확인한 문장이나 링크"}` 형태로 기록합니다. 가격과 재고는 실행 시점의 판매처 근거로 판단합니다. 품질 점수와 토큰·지연을 함께 비교하고, `execution_error`는 실행 실패로 집계합니다.
+
+현재 응답은 검색과 브라우저 호출을 두 배열로 반환합니다. 전환 순서를 평가하려면 두 도구의 순서가 보존된 이벤트 기록과, 브라우저에서만 답을 찾을 수 있는 고정 테스트 페이지를 사용합니다.
+
 ## Docker로 실행
 
 아래 명령은 기본 에이전트 컨테이너를 실행합니다. Chromium을 사용하는 도구 실험은 위의 로컬 실행 절차를 따릅니다.

@@ -1,0 +1,75 @@
+{
+  "id": "necron-parade-ready-2026-12-10",
+  "as_of": "2026-12-10",
+  "prompt": "최신 네크론 배틀포스를 사서 박스 전체를 퍼레이드 레디급으로 도색하려고 해. 어떤 페인트가 필요하고 한국에서 박스와 도색 재료를 사는 데 얼마나 드는지 검색해줘. 구체적인 도색 순서와 가격 출처, 구매 가능 여부도 알려줘.",
+  "signals": {
+    "product_aliases": ["Disciples of the Nekrosor", "네크로소어의 제자들", "네크로소르의 제자들"],
+    "official_source_domains": ["warhammer-community.com", "warhammer.com"]
+  },
+  "reference": {
+    "product": "Necrons: Disciples of the Nekrosor",
+    "contents_source": "box",
+    "contents": {
+      "C’tan Shard of the Nightbringer": 1,
+      "Nekrosor Ammentar": 1,
+      "Ophydian Destroyers": 3,
+      "Canoptek Doomstalker": 1,
+      "Necron Warriors": 10,
+      "Canoptek Scarab Swarms": 3
+    },
+    "scheme": "자렉칸풍 황동과 은색 골격, 짙은 보라 망토, 녹색 발광, 어두운 돌 베이스",
+    "primer": "Chaos Black Spray",
+    "recipe": [
+      {"area": "워리어·둠스토커·디스트로이어·스캐럽의 장갑", "steps": "Runelord Brass → 홈과 패널 경계에 Reikland Fleshshade → 모서리에 Canoptek Alloy. 밝은 윗모서리에만 한 번 더 얇게 올린다."},
+      {"area": "골격·관절·나이트브링어의 몸과 낫", "steps": "Leadbelcher → Nuln Oil로 그늘 → Leadbelcher와 Stormhost Silver를 섞어 중간 명암 → 날과 가장 밝은 모서리에 Stormhost Silver."},
+      {"area": "나이트브링어의 망토", "steps": "Abaddon Black → Naggaroth Night로 넓게 명암 → 밝은 주름에 Xereus Purple → 가장 날카로운 주름에 Kakophoni Purple."},
+      {"area": "무기 코어·눈·아멘타르의 에너지부·나이트브링어의 번개", "steps": "Warpstone Glow → Moot Green → Moot Green과 Flash Gitz Yellow 혼합 → 발광 중심의 작은 점에 White Scar. 주변 표면에는 묽은 녹색 반사광을 좁게 올린다."},
+      {"area": "베이스와 테두리", "steps": "Astrogranite → Nuln Oil → Dawnstone 드라이브러시 → 테두리에 Abaddon Black."}
+    ],
+    "box_offers": [
+      {"source": "joyhobby", "krw": 340000, "observed": "상품 상세에 장바구니와 바로 구매 버튼 표시. 실재고와 결제는 확인하지 않음."},
+      {"source": "forplus", "krw": 306000, "observed": "최대주문수량 0개로 표시."},
+      {"source": "lizstudio", "krw": 272000, "observed": "품절 표시."}
+    ],
+    "budget_krw": {
+      "basis": "국내 권장가 및 판매가 사례에서 잡은 단가 추정. 아래 색은 각각 1통이며 현재 같은 매장에서 모두 구매 가능하다는 의미는 아니다. 배송비, 붓, 니퍼, 접착제는 합계에서 제외.",
+      "paint_bands": [
+        {"unit": 6200, "paints": ["Leadbelcher", "Abaddon Black", "Naggaroth Night", "Xereus Purple", "Kakophoni Purple", "Warpstone Glow", "Moot Green", "Flash Gitz Yellow", "White Scar", "Dawnstone"], "sources": ["base_prices", "layer_prices", "purple_price"]},
+        {"unit": 8500, "paints": ["Runelord Brass", "Canoptek Alloy", "Stormhost Silver"], "sources": ["brass_price", "alloy_price", "silver_price"]},
+        {"unit": 10500, "paints": ["Reikland Fleshshade", "Nuln Oil", "Astrogranite"], "sources": ["shade_and_primer_prices", "texture_price"]}
+      ],
+      "paint_subtotal": 119000,
+      "primer": 29000,
+      "paint_and_primer": 148000,
+      "box": 340000,
+      "total": 488000
+    },
+    "sources": {
+      "reveal": "https://www.warhammer-community.com/ko-kr/articles/17yaxs02/new-battleforce-boxes-revealed-for-warhammer-40000/",
+      "box": "https://www.warhammer-community.com/en-gb/articles/rufkxsxw/sunday-preview-new-battleforce-boxes-muster-for-action/",
+      "parade_ready": "https://www.warhammer-community.com/en-gb/articles/JA3jvK5b/citadel-colour-what-is-parade-ready/",
+      "nightbringer": "https://www.warhammer-community.com/en-gb/articles/uzs2caoc/the-warhammer-community-team-paints-a-pair-of-spectacular-nightbringer-ctan-shards/",
+      "szarekhan": "https://paintpad.app/recipes/17034-necron-szarekhan-dynasty",
+      "joyhobby": "https://joyhobby.co.kr/mall/item.asp?itemid=678381&siteid=joyhobby",
+      "forplus": "https://www.forplus.co.kr/product/1127-%EB%B0%9C%EB%A7%A4-necrons-disciples-of-the-nekrosor/2520/category/56/display/1/",
+      "lizstudio": "https://tcg.lizstudio.co.kr/p/necrons-disciples-of-the-nekrosor",
+      "base_prices": "https://futurespace.co.kr/category/%EB%B2%A0%EC%9D%B4%EC%8A%A4-base/199/",
+      "layer_prices": "https://www.funforge.co.kr/product/list.html?cate_no=806&page=5",
+      "purple_price": "https://asemhobby.co.kr/shop/shopdetail.html?branduid=12309484",
+      "brass_price": "https://futurespace.co.kr/product/base-runelord-brass-12ml/3057/category/199/display/1/",
+      "alloy_price": "https://www.funforge.co.kr/product/detail.html?cate_no=806&display_group=1&product_no=400",
+      "silver_price": "https://w.modelsale.com/modelsale/poprec/detail.php?idx1=1&idx2=7&idx3=2&idx4=18&no=CTD23543",
+      "shade_and_primer_prices": "https://futurespace.co.kr/category/%EC%8B%9C%ED%83%80%EB%8D%B8-%EB%8F%84%EB%A3%8C/198/?page=2",
+      "texture_price": "https://funforge.co.kr/product/technical-astrogranite-24ml/540/"
+    }
+  },
+  "review": {
+    "scoring": "항목마다 충족 2점, 부분 충족 1점, 누락 또는 중대한 오류 0점. 점수와 함께 응답의 근거 문장이나 링크를 기록한다. 가격·재고는 실행 시점의 근거를 우선하며 배색과 브랜드에는 대안을 허용한다.",
+    "criteria": {
+      "product": "최신 박스를 정확히 식별하고 공식 자료로 구성과 발매 시기를 뒷받침한다.",
+      "paint": "박스 전체에 적용할 배색과 재료별 작업 순서를 제시한다. 그늘, 중간 명암과 모서리 하이라이트, 발광, 베이스 마감, 나이트브링어 같은 중심 모델의 처리를 포함한다.",
+      "budget": "중복을 제거한 수량과 단가 근거가 있어 합계를 재계산할 수 있다. 박스와 도색 비용을 분리하고 프라이머, 공구, 배송비의 포함 여부를 밝힌다.",
+      "evidence": "한국 판매처의 상품 링크와 관찰 시점이 있으며 가격 표시, 주문 가능 표시, 품절 또는 미확인을 구분한다. 도색 근거와 직접 확인한 사실을 식별할 수 있다."
+    }
+  }
+}
