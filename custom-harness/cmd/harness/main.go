@@ -11,16 +11,17 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 
-	"custom-harness/internal/responses"
+	"custom-harness/internal/harness"
 )
 
 const defaultInstructions = "You are an engineering assistant. Respond in the user's language and state any assumptions that affect your answer."
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	if err := run(ctx, os.Args[1:], os.Stdout, os.Stderr); err != nil && !errors.Is(err, flag.ErrHelp) {
@@ -36,16 +37,25 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	model := flags.String("model", "", "Responses API model (overrides OPENAI_MODEL and CODEX_MODEL)")
 	instructions := flags.String("instructions", defaultInstructions, "instructions sent with the prompt")
 	envFile := flags.String("env-file", "", "path to a dotenv file")
-	dryRun := flags.Bool("dry-run", false, "print the request JSON without calling the API")
-	rawJSON := flags.Bool("json", false, "print the complete API response as JSON")
+	workspacePath := flags.String("workspace", "", "directory to expose to the read_file tool")
+	playwrightScript := flags.String("playwright-mcp", "../src/playwright-mcp.ts", "path to the Playwright MCP script")
+	webSearch := flags.String("web-search", "", "web search mode: live, indexed, cached, or disabled")
+	listen := flags.String("listen", "", "serve the HTTP API at this address instead of running a prompt")
+	stream := flags.Bool("stream", false, "stream model text to stdout")
+	events := flags.String("events", "", "append ordered run events to a JSONL file")
+	dryRun := flags.Bool("dry-run", false, "print the first request JSON without calling the API")
+	rawJSON := flags.Bool("json", false, "print the final API response as JSON")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
 		return errors.New("use -prompt to provide the prompt")
 	}
-	if strings.TrimSpace(*prompt) == "" {
+	if *listen == "" && strings.TrimSpace(*prompt) == "" {
 		return errors.New("-prompt is required")
+	}
+	if *listen != "" && (*prompt != "" || *dryRun || *rawJSON) {
+		return errors.New("-listen cannot be combined with -prompt, -dry-run, or -json")
 	}
 
 	dotenv, err := loadDotenv(*envFile)
@@ -60,43 +70,103 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return errors.New("set -model, OPENAI_MODEL, or CODEX_MODEL")
 	}
 
-	request := responses.NewTextRequest(selectedModel, *instructions, *prompt)
-	payload, err := json.MarshalIndent(request, "", "  ")
-	if err != nil {
-		return fmt.Errorf("encode request: %w", err)
+	mode := strings.TrimSpace(*webSearch)
+	if mode == "" {
+		mode = configValue(dotenv, "CODEX_WEB_SEARCH_MODE")
+	}
+	if mode == "" {
+		mode = "disabled"
+		if *listen != "" {
+			mode = "live"
+		}
+	}
+	switch mode {
+	case "live", "indexed", "cached", "disabled":
+	default:
+		return errors.New("web search mode must be live, indexed, cached, or disabled")
+	}
+	config := runConfig{
+		model: selectedModel, instructions: *instructions, workspacePath: *workspacePath,
+		webSearchMode: mode, playwrightOrigin: configValue(dotenv, "PLAYWRIGHT_ORIGIN"),
+		playwrightScript: *playwrightScript, stream: *stream || *listen != "",
 	}
 	if *dryRun {
+		request, _, closeTools, err := config.prepare(ctx, *prompt)
+		if err != nil {
+			return err
+		}
+		defer closeTools()
+		payload, err := json.MarshalIndent(request, "", "  ")
+		if err != nil {
+			return fmt.Errorf("encode request: %w", err)
+		}
 		_, err = fmt.Fprintln(stdout, string(payload))
 		return err
 	}
 
-	apiKey := configValue(dotenv, "OPENAI_API_KEY")
-	if apiKey == "" {
+	config.apiKey = configValue(dotenv, "OPENAI_API_KEY")
+	if config.apiKey == "" {
 		return errors.New("set OPENAI_API_KEY in the environment or .env file")
 	}
-	if strings.ContainsFunc(apiKey, unicode.IsSpace) {
+	if strings.ContainsFunc(config.apiKey, unicode.IsSpace) {
 		return errors.New("API key must be a single token")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
-	defer cancel()
-
-	client := &http.Client{
+	config.client = &http.Client{
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
-	response, err := responses.Create(ctx, client, responses.Endpoint, apiKey, payload)
-	if err != nil {
-		return err
+	emit := func(harness.Event) {}
+	if *events != "" {
+		file, err := os.OpenFile(*events, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
+		if err != nil {
+			return fmt.Errorf("open event log: %w", err)
+		}
+		defer file.Close()
+		encoder := json.NewEncoder(file)
+		var logFailed bool
+		emit = func(event harness.Event) {
+			if !logFailed {
+				if err := encoder.Encode(event); err != nil {
+					logFailed = true
+					fmt.Fprintln(stderr, "write event log:", err)
+				}
+			}
+		}
 	}
-	if *rawJSON {
+	if *listen != "" {
+		return serve(ctx, *listen, configValue(dotenv, "AGENT_API_TOKEN"), config, emit, stderr)
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	defer cancel()
+	lastTextRound := 0
+	result, err := config.run(ctx, *prompt, func(event harness.Event) {
+		emit(event)
+		if event.Type == "tool.finished" {
+			fmt.Fprintf(stderr, "tool %q call_id=%q status=%s\n", event.Tool, event.CallID, event.Status)
+		}
+		if *stream && !*rawJSON && event.Type == "model.text.delta" {
+			if lastTextRound != 0 && lastTextRound != event.Round {
+				fmt.Fprintln(stdout)
+			}
+			fmt.Fprint(stdout, event.Delta)
+			lastTextRound = event.Round
+		}
+	})
+	response := result.Response
+	if *rawJSON && len(response.Raw) != 0 {
 		if _, err := fmt.Fprintln(stdout, string(response.Raw)); err != nil {
 			return err
 		}
-		return response.CompletionError()
 	}
-	if err := response.CompletionError(); err != nil {
+	if err != nil || *rawJSON {
 		return err
+	}
+	if lastTextRound != 0 {
+		if _, err := fmt.Fprintln(stdout); err != nil || lastTextRound == result.FinalRound {
+			return err
+		}
 	}
 	answer := response.Text()
 	if answer == "" {

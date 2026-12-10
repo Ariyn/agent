@@ -13,7 +13,7 @@ import (
 )
 
 func TestDryRunUsesDotenvModelWithoutAPIKey(t *testing.T) {
-	for _, name := range []string{"OPENAI_MODEL", "CODEX_MODEL", "OPENAI_API_KEY"} {
+	for _, name := range []string{"OPENAI_MODEL", "CODEX_MODEL", "OPENAI_API_KEY", "PLAYWRIGHT_ORIGIN"} {
 		t.Setenv(name, "")
 	}
 	envFile := filepath.Join(t.TempDir(), ".env")
@@ -23,11 +23,14 @@ func TestDryRunUsesDotenvModelWithoutAPIKey(t *testing.T) {
 
 	const prompt = "한글과 \"따옴표\"\n다음 줄"
 	var stdout bytes.Buffer
-	args := []string{"-env-file", envFile, "-prompt", prompt, "-dry-run"}
+	args := []string{"-env-file", envFile, "-prompt", prompt, "-web-search", "disabled", "-dry-run"}
 	if err := run(context.Background(), args, &stdout, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	var request responses.Request
+	var request struct {
+		Model string                   `json:"model"`
+		Input []responses.InputMessage `json:"input"`
+	}
 	if err := json.Unmarshal(stdout.Bytes(), &request); err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +43,7 @@ func TestDryRunUsesDotenvModelWithoutAPIKey(t *testing.T) {
 func TestAPIKeyPrecedence(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "shell-token")
 	envFile := filepath.Join(t.TempDir(), ".env")
-	if err := os.WriteFile(envFile, []byte("OPENAI_API_KEY=\"file#token\" # dev\nAGENT_API_TOKEN=unrelated\n"), 0600); err != nil {
+	if err := os.WriteFile(envFile, []byte("OPENAI_API_KEY=\"file#token\" # dev\nUNRELATED_TOKEN=unrelated\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	values, err := readDotenv(envFile)

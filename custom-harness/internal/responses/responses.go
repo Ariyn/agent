@@ -13,11 +13,13 @@ import (
 const Endpoint = "https://api.openai.com/v1/responses"
 
 type Request struct {
-	Model        string         `json:"model"`
-	Instructions string         `json:"instructions,omitempty"`
-	Input        []InputMessage `json:"input"`
-	Stream       bool           `json:"stream"`
-	Store        bool           `json:"store"`
+	Model        string   `json:"model"`
+	Instructions string   `json:"instructions,omitempty"`
+	Input        []any    `json:"input"`
+	Tools        []any    `json:"tools,omitempty"`
+	Include      []string `json:"include,omitempty"`
+	Stream       bool     `json:"stream"`
+	Store        bool     `json:"store"`
 }
 
 type InputMessage struct {
@@ -31,11 +33,30 @@ type InputText struct {
 	Text string `json:"text"`
 }
 
+type FunctionTool struct {
+	Type        string          `json:"type"`
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Parameters  json.RawMessage `json:"parameters"`
+	Strict      bool            `json:"strict"`
+}
+
+type WebSearchTool struct {
+	Type              string `json:"type"`
+	ExternalWebAccess bool   `json:"external_web_access"`
+}
+
+type FunctionCallOutput struct {
+	Type   string `json:"type"`
+	CallID string `json:"call_id"`
+	Output string `json:"output"`
+}
+
 func NewTextRequest(model, instructions, prompt string) Request {
 	return Request{
 		Model:        model,
 		Instructions: instructions,
-		Input: []InputMessage{{
+		Input: []any{InputMessage{
 			Type: "message",
 			Role: "user",
 			Content: []InputText{{
@@ -49,16 +70,11 @@ func NewTextRequest(model, instructions, prompt string) Request {
 }
 
 type Response struct {
-	Status string `json:"status"`
-	Output []struct {
-		Type    string `json:"type"`
-		Content []struct {
-			Type    string `json:"type"`
-			Text    string `json:"text"`
-			Refusal string `json:"refusal"`
-		} `json:"content"`
-	} `json:"output"`
-	Error struct {
+	ID     string       `json:"id"`
+	Status string       `json:"status"`
+	Output []OutputItem `json:"output"`
+	Usage  *Usage       `json:"usage"`
+	Error  struct {
 		Code string `json:"code"`
 	} `json:"error"`
 	IncompleteDetails struct {
@@ -67,33 +83,92 @@ type Response struct {
 	Raw json.RawMessage `json:"-"`
 }
 
-func Create(ctx context.Context, client *http.Client, endpoint, apiKey string, payload []byte) (Response, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
-	if err != nil {
-		return Response{}, fmt.Errorf("create Responses request: %w", err)
-	}
-	request.Header.Set("Authorization", "Bearer "+apiKey)
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Accept", "application/json")
+type Usage struct {
+	InputTokens        int `json:"input_tokens"`
+	OutputTokens       int `json:"output_tokens"`
+	InputTokensDetails struct {
+		CachedTokens     int `json:"cached_tokens"`
+		CacheWriteTokens int `json:"cache_write_tokens"`
+	} `json:"input_tokens_details"`
+	OutputTokensDetails struct {
+		ReasoningTokens int `json:"reasoning_tokens"`
+	} `json:"output_tokens_details"`
+}
 
-	result, err := client.Do(request)
+type OutputItem struct {
+	ID        string `json:"id"`
+	Type      string `json:"type"`
+	Phase     string `json:"phase"`
+	Status    string `json:"status"`
+	CallID    string `json:"call_id"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+	Content   []struct {
+		Type    string `json:"type"`
+		Text    string `json:"text"`
+		Refusal string `json:"refusal"`
+	} `json:"content"`
+	Action *struct {
+		Type    string   `json:"type"`
+		Query   string   `json:"query"`
+		Queries []string `json:"queries"`
+	} `json:"action"`
+	Raw json.RawMessage `json:"-"`
+}
+
+func (item *OutputItem) UnmarshalJSON(data []byte) error {
+	type plainItem OutputItem
+	if err := json.Unmarshal(data, (*plainItem)(item)); err != nil {
+		return err
+	}
+	// Replay the original item with provider-owned fields intact.
+	item.Raw = bytes.Clone(data)
+	return nil
+}
+
+func Create(ctx context.Context, client *http.Client, endpoint, apiKey string, input Request) (Response, error) {
+	result, err := post(ctx, client, endpoint, apiKey, input, "application/json")
 	if err != nil {
-		return Response{}, fmt.Errorf("send Responses request: %w", err)
+		return Response{}, err
 	}
 	defer result.Body.Close()
-	if result.StatusCode < 200 || result.StatusCode >= 300 {
-		return Response{}, httpError(result)
-	}
-
 	body, err := io.ReadAll(result.Body)
 	if err != nil {
 		return Response{}, fmt.Errorf("read Responses result: %w", err)
 	}
+	return decodeResponse(body)
+}
+
+func post(ctx context.Context, client *http.Client, endpoint, apiKey string, input Request, accept string) (*http.Response, error) {
+	payload, err := json.Marshal(input)
+	if err != nil {
+		return nil, fmt.Errorf("encode Responses request: %w", err)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return nil, fmt.Errorf("create Responses request: %w", err)
+	}
+	request.Header.Set("Authorization", "Bearer "+apiKey)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", accept)
+
+	result, err := client.Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("send Responses request: %w", err)
+	}
+	if result.StatusCode < 200 || result.StatusCode >= 300 {
+		defer result.Body.Close()
+		return nil, httpError(result)
+	}
+	return result, nil
+}
+
+func decodeResponse(body []byte) (Response, error) {
 	var response Response
 	if err := json.Unmarshal(body, &response); err != nil {
 		return Response{}, fmt.Errorf("decode Responses result: %w", err)
 	}
-	response.Raw = body
+	response.Raw = bytes.Clone(body)
 	return response, nil
 }
 
@@ -133,7 +208,7 @@ func (r Response) CompletionError() error {
 func (r Response) Text() string {
 	var parts []string
 	for _, item := range r.Output {
-		if item.Type != "message" {
+		if item.Type != "message" || item.Phase == "commentary" {
 			continue
 		}
 		for _, content := range item.Content {

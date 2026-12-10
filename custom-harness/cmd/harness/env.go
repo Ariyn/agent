@@ -56,7 +56,7 @@ func readDotenv(path string) (map[string]string, error) {
 		}
 		name = strings.TrimSpace(name)
 		switch name {
-		case "OPENAI_API_KEY", "OPENAI_MODEL", "CODEX_MODEL":
+		case "OPENAI_API_KEY", "OPENAI_MODEL", "CODEX_MODEL", "AGENT_API_TOKEN", "CODEX_WEB_SEARCH_MODE", "PLAYWRIGHT_ORIGIN":
 			parsed, ok := parseDotenvValue(strings.TrimSpace(value))
 			if !ok {
 				return nil, fmt.Errorf("%s:%d: invalid quoted value for %s", path, line, name)

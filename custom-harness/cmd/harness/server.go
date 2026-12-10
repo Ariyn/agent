@@ -1,0 +1,81 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"time"
+
+	"custom-harness/internal/harness"
+	"custom-harness/internal/httpapi"
+)
+
+func serve(ctx context.Context, addr, token string, config runConfig, emit func(harness.Event), log io.Writer) error {
+	handler, err := httpapi.NewHandler(ctx, token, 120*time.Second, func(ctx context.Context, prompt string) (httpapi.Result, error) {
+		result, err := config.run(ctx, prompt, emit)
+		if err != nil {
+			fmt.Fprintln(log, "harness run:", err)
+			return httpapi.Result{}, err
+		}
+		return agentResponse(result, config)
+	})
+	if err != nil {
+		return err
+	}
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("listen: %w", err)
+	}
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 15 * time.Second}
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+	fmt.Fprintf(log, "Custom harness listening on %s\n", listener.Addr())
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := server.Shutdown(stop); err != nil {
+			server.Close()
+			return err
+		}
+		return nil
+	}
+}
+
+func agentResponse(run harness.Result, config runConfig) (httpapi.Result, error) {
+	response := httpapi.Result{Response: run.Response.Text()}
+	if response.Response == "" {
+		return response, errors.New("model response has no text")
+	}
+	if run.HasUsage {
+		response.Usage = &httpapi.Usage{
+			InputTokens:           run.Usage.InputTokens,
+			CachedInputTokens:     run.Usage.InputTokensDetails.CachedTokens,
+			CacheWriteInputTokens: run.Usage.InputTokensDetails.CacheWriteTokens,
+			OutputTokens:          run.Usage.OutputTokens,
+			ReasoningOutputTokens: run.Usage.OutputTokensDetails.ReasoningTokens,
+		}
+	}
+	if config.webSearchMode != "disabled" {
+		searches := make([]httpapi.WebSearch, 0, len(run.WebSearches))
+		for _, query := range run.WebSearches {
+			searches = append(searches, httpapi.WebSearch{Query: query})
+		}
+		response.WebSearches = &searches
+	}
+	if config.playwrightOrigin != "" {
+		calls := make([]httpapi.ToolCall, 0, len(run.ToolCalls))
+		for _, call := range run.ToolCalls {
+			if call.Server == "playwright" {
+				calls = append(calls, httpapi.ToolCall{Server: call.Server, Tool: call.Name, Status: call.Status})
+			}
+		}
+		response.ToolCalls = &calls
+	}
+	return response, nil
+}

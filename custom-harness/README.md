@@ -1,19 +1,19 @@
 # Custom Harness
 
-Go 1.24 이상에서 실행한다. CLI는 `POST https://api.openai.com/v1/responses`에 비스트리밍 요청 한 건을 보낸다.
+Go 1.25 이상에서 실행한다. 모델 요청은 `POST https://api.openai.com/v1/responses`로 직접 보낸다.
 
 ## 실행
 
 저장소 루트에서 실행한다. `-dry-run`을 붙이면 API를 호출하지 않고 요청 본문을 출력한다.
 
 ```sh
-go -C custom-harness run ./cmd/harness -model gpt-6-luna -prompt 'Reply with only OK.'
-go -C custom-harness run ./cmd/harness -model gpt-6-luna -prompt 'Reply with only OK.' -dry-run
+go -C custom-harness run ./cmd/harness -model gpt-6-luna -web-search disabled -prompt 'Reply with only OK.'
+go -C custom-harness run ./cmd/harness -model gpt-6-luna -web-search disabled -prompt 'Reply with only OK.' -dry-run
 ```
 
 CLI는 현재 디렉터리의 `.env`를 읽는다. `custom-harness`에 `.env`가 없으면 저장소 루트의 `.env`를 사용한다. `-env-file`로 경로를 직접 지정할 수 있다. `OPENAI_API_KEY`는 프로세스 환경을 먼저 확인하고, 값이 없으면 `.env`에서 읽는다. 모델은 `-model`, 프로세스 환경, `.env` 순으로 확인하며 환경과 파일에서는 `OPENAI_MODEL`, `CODEX_MODEL`을 지원한다.
 
-기본 출력은 응답의 텍스트다. `-json`을 붙이면 토큰 사용량과 출력 항목이 담긴 API 응답 전체를 확인할 수 있다. `-instructions`로 기본 지침을 바꿀 수 있다.
+기본 출력은 최종 답변의 텍스트다. `-json`을 붙이면 마지막 모델 응답의 토큰 사용량과 출력 항목을 포함한 API 응답 전체를 확인할 수 있다. `-instructions`로 기본 지침을 바꿀 수 있다.
 
 ## 요청 JSON
 
@@ -40,4 +40,91 @@ CLI는 현재 디렉터리의 `.env`를 읽는다. `custom-harness`에 `.env`가
 
 `instructions`에는 하네스 지침을 넣고 `input`에는 사용자 메시지를 구조화된 항목으로 넣는다. `stream: false`는 응답 전체를 JSON으로 받고, `store: false`는 나중에 API로 조회할 모델 응답을 저장하는 옵션을 끈다. API 키는 `Authorization: Bearer …` 헤더로 전달한다. [Responses API 요청 명세](https://developers.openai.com/api/reference/resources/responses/methods/create)
 
-`go -C custom-harness test ./...`로 요청 형태, 환경 설정, API 오류 처리를 로컬에서 검증할 수 있다. 이어지는 실습은 [로드맵](docs/roadmap.md)을 참고한다.
+## 읽기 전용 도구
+
+```sh
+go -C custom-harness run ./cmd/harness -model gpt-6-luna \
+  -workspace testdata/workspace -prompt 'fixture.txt의 배포 환경 이름을 알려줘.'
+```
+
+`-workspace`를 지정하면 요청에 `read_file`의 함수 정의가 추가된다. `-dry-run`을 붙이면 이 정의까지 포함한 첫 요청을 볼 수 있다. 함수는 지정한 디렉터리 내부의 상대 경로로 최대 64 KiB의 UTF-8 일반 파일을 읽으며, 호출 ID와 성공 여부를 표준 오류에 기록한다.
+
+첫 요청에는 아래 필드가 추가된다.
+
+```json
+{
+  "tools": [
+    {
+      "type": "function",
+      "name": "read_file",
+      "description": "Read a UTF-8 text file (at most 64 KiB) from the workspace using a relative path.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Path relative to the workspace, for example fixture.txt."
+          }
+        },
+        "required": ["path"],
+        "additionalProperties": false
+      },
+      "strict": true
+    }
+  ],
+  "include": ["reasoning.encrypted_content"]
+}
+```
+
+모델이 `function_call`을 내보내면 하네스가 인자를 확인하고 파일을 읽는다. 다음 `input`은 기존 입력, 직전 모델 출력 항목, 호출별 결과 순서로 구성한다. 호출이 여러 개면 모델이 반환한 순서대로 실행한다. 모델이 새 호출 없이 응답을 완료하면 루프가 끝난다. 한 실행은 모델 요청 최대 24회, 전체 제한 시간 120초를 적용한다. [Function calling](https://developers.openai.com/api/docs/guides/function-calling)
+
+```json
+{
+  "type": "function_call_output",
+  "call_id": "call_example",
+  "output": "{\"path\":\"fixture.txt\",\"text\":\"deployment_env=staging-lab\\n\"}"
+}
+```
+
+## 스트리밍과 실행 기록
+
+CLI에 `-stream`을 붙이면 모델의 SSE 텍스트를 받는 대로 표시한다. `-events /tmp/harness-events.jsonl`은 실행 ID와 일련번호가 붙은 모델 요청, 텍스트 조각, 검색, 도구 시작·종료, 최종 상태를 JSONL로 추가한다. 도구는 해당 모델 응답이 정상 완료된 뒤에 실행한다. `-json`을 같이 사용하면 표준 출력은 최종 API JSON으로 유지된다.
+
+CLI의 종료 신호와 HTTP 연결 종료는 실행 컨텍스트를 취소한다. HTTP 서버는 Responses API의 SSE를 내부적으로 소비하고 기존 호출자에게 JSON으로 응답한다.
+
+## Playwright와 웹 검색
+
+저장소 루트에서 기존 Playwright를 준비한 뒤 로컬 작업 보드를 시작한다.
+
+```sh
+PLAYWRIGHT_BROWSERS_PATH=0 pnpm exec playwright install --only-shell chromium
+python3 test/fixtures/browser-board.py
+```
+
+다른 셸에서 같은 작업 보드를 읽는다.
+
+```sh
+PLAYWRIGHT_ORIGIN=http://127.0.0.1:8767 go -C custom-harness run ./cmd/harness \
+  -model gpt-6-luna -stream -prompt 'read_page로 http://127.0.0.1:8767/의 제목을 알려줘.'
+```
+
+`PLAYWRIGHT_ORIGIN`을 설정하면 실행마다 기존 [Playwright MCP 서버](../src/playwright-mcp.ts)를 STDIO로 연결한다. `read_page`와 화면 관찰·스크롤·입력·클릭은 기존 서버의 오리진 규칙을 따르며 관찰과 조작은 실행 중 같은 탭을 사용한다. 모듈 디렉터리 밖에서 바이너리를 실행할 때는 `-playwright-mcp`로 스크립트 경로를 지정할 수 있다.
+
+웹 검색은 `-web-search` 또는 `CODEX_WEB_SEARCH_MODE`로 설정한다. 미지정 시 CLI의 기본값은 `disabled`이고 HTTP 서버의 기본값은 `live`다. `live`는 외부 웹 접근을 허용한다. `cached`와 `indexed`는 Responses API의 캐시·인덱스 전용 모드로 실행한다. Codex의 `indexed`는 검색 인덱스가 허용하는 외부 접근도 지원하므로 Go의 `indexed`가 허용하는 접근 범위는 더 좁다. [Responses 웹 검색](https://developers.openai.com/api/docs/guides/tools-web-search), [Codex 웹 검색](https://learn.chatgpt.com/docs/web-search)
+
+## HTTP 서비스
+
+`AGENT_API_TOKEN`을 환경이나 `.env`에 설정하고, 기존 SDK 서비스를 비교 기준으로 실행할 수 있도록 별도 포트에 띄운다.
+
+```sh
+go -C custom-harness run ./cmd/harness -model gpt-6-luna \
+  -listen 127.0.0.1:8081 -events /tmp/harness-http-events.jsonl
+curl -fsS http://127.0.0.1:8081/healthz
+curl -fsS http://127.0.0.1:8081/v1/run \
+  -H "Authorization: Bearer $AGENT_API_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"prompt":"Reply with only OK."}'
+```
+
+`POST /v1/run`은 `response`와 전체 모델 왕복의 `usage`를 반환한다. 웹 검색이나 Playwright를 켜면 각각 `webSearches`, `toolCalls`도 포함한다. 서비스는 요청 본문 16 KiB, 인스턴스당 동시 실행 1건, 요청당 120초 제한과 기존 오류 응답을 적용한다.
+
+`go -C custom-harness test ./...`로 도구 왕복, 파일 경계, SSE와 취소, HTTP 계약을 검증할 수 있다. SDK 서비스와 비교하려면 [기존 평가 실행기](../evals/run.py)의 `--url`을 각 서비스의 `/v1/run`에 지정한다. 이어지는 실습은 [로드맵](docs/roadmap.md)을 참고한다.

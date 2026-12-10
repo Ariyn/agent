@@ -14,7 +14,7 @@ import (
 
 func TestCreateSendsTypedInput(t *testing.T) {
 	const wantBody = `{"model":"example-model","instructions":"Stay brief.","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Say OK."}]}],"stream":false,"store":false}`
-	const apiResult = `{"status":"completed","output":[{"type":"reasoning"},{"type":"message","content":[{"type":"output_text","text":"OK"}]}],"usage":{"total_tokens":15}}`
+	const apiResult = `{"status":"completed","output":[{"type":"reasoning"},{"type":"message","phase":"commentary","content":[{"type":"output_text","text":"Working"}]},{"type":"message","phase":"final_answer","content":[{"type":"output_text","text":"OK"}]}],"usage":{"total_tokens":15}}`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/responses" {
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
@@ -31,11 +31,8 @@ func TestCreateSendsTypedInput(t *testing.T) {
 	}))
 	defer server.Close()
 
-	payload, err := json.MarshalIndent(NewTextRequest("example-model", "Stay brief.", "Say OK."), "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	result, err := Create(context.Background(), server.Client(), server.URL+"/v1/responses", "test-api-key", payload)
+	request := NewTextRequest("example-model", "Stay brief.", "Say OK.")
+	result, err := Create(context.Background(), server.Client(), server.URL+"/v1/responses", "test-api-key", request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +52,7 @@ func TestCreateReportsStatusAndCodeWithoutProviderMessage(t *testing.T) {
 	}))
 	defer server.Close()
 
-	_, err := Create(context.Background(), server.Client(), server.URL, "test-api-key", []byte("{}"))
+	_, err := Create(context.Background(), server.Client(), server.URL, "test-api-key", Request{})
 	if err == nil || err.Error() != "Responses API returned HTTP 401 (code=invalid_api_key, request_id=req_fake)" {
 		t.Fatalf("unexpected error: %v", err)
 	}
