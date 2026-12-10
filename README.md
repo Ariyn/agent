@@ -1,6 +1,6 @@
 # Codex Agent
 
-`@openai/codex-sdk`로 요청마다 새 스레드를 실행하는 HTTP 에이전트입니다. 기본 지침은 [src/agent.ts](src/agent.ts)에서 수정합니다. 초기 설정은 임시 작업 디렉터리, 읽기 전용 샌드박스, 셸 및 웹 검색 비활성화를 사용합니다. [공식 Codex SDK 문서](https://developers.openai.com/codex/sdk)
+`@openai/codex-sdk`로 요청마다 새 스레드를 실행하는 HTTP 에이전트입니다. 기본 지침은 [src/agent.ts](src/agent.ts)에서 수정합니다. 임시 작업 디렉터리와 읽기 전용 샌드박스를 사용하며 셸은 비활성화합니다. 내장 웹 검색은 기본적으로 `live`입니다. [공식 Codex SDK 문서](https://developers.openai.com/codex/sdk)
 
 ## 로컬 실행
 
@@ -30,6 +30,21 @@ JS
 ```
 
 `POST /v1/run`은 `response`와 SDK의 `usage`를 반환합니다. 요청 본문은 최대 16 KiB이고, 인스턴스당 한 턴을 최대 120초 동안 실행합니다. 다른 턴이 실행 중이면 `503`을 반환합니다.
+
+## Live 검색과 Playwright 함께 사용
+
+`CODEX_WEB_SEARCH_MODE`는 `live`, `indexed`, `cached`, `disabled`를 받습니다. 공개 웹의 최신 정보와 출처는 내장 검색으로 찾고, 렌더링된 화면을 확인하거나 사이트를 조작할 때는 Playwright를 사용합니다. [Codex 웹 검색 설정](https://learn.chatgpt.com/docs/web-search#configure-local-web-search)
+
+로컬 작업 보드와 함께 쓰려면 아래 두 값을 `.env`에 설정하고 에이전트를 시작합니다.
+
+```dotenv
+CODEX_WEB_SEARCH_MODE=live
+PLAYWRIGHT_ORIGIN=http://127.0.0.1:8767
+```
+
+예제 프롬프트는 “Codex SDK의 웹 검색 옵션을 공식 문서에서 찾아 링크를 달아줘. 이어서 로컬 작업 보드에서 ‘Playwright 통합 검증’의 완료 상태를 확인해줘”입니다.
+
+검색이 활성화된 응답에는 SDK가 보고한 검색 이벤트의 검색어가 `webSearches`에 포함됩니다. Playwright를 설정하면 브라우저 호출은 기존 `toolCalls`에서 확인할 수 있습니다.
 
 ## Playwright 도구 실험
 
