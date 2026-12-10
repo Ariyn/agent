@@ -1,0 +1,39 @@
+# Custom Harness 참고 문서
+
+[Agent Harness Engineering](Agent%20Harness%20Engineering%20-%20Pi,%20Codex%20Core,%20Agents%20API,%20Responses%20API.md)에서 참조한 19개 자료를 요약했다. 각 요약에는 해당 자료의 출처와 자체 하네스에서 확인할 사항을 담았다.
+
+Go로 최소 루프를 읽는 순서는 [Function calling](responses-api/function-calling.md) → [Responses streaming events](responses-api/streaming-events.md) → [Pi agent-loop.ts](pi/agent-loop.md)다.
+
+## Responses API
+
+- [Function calling](responses-api/function-calling.md)
+- [Responses streaming events](responses-api/streaming-events.md)
+- [Conversation state](responses-api/conversation-state.md)
+- [Compaction](responses-api/compaction.md)
+- [Tool search](responses-api/tool-search.md)
+- [Using tools](responses-api/using-tools.md)
+- [Responses API의 컴퓨터 실행 환경](responses-api/computer-environment.md)
+
+## Pi
+
+- [Pi 저장소](pi/overview.md)
+- [Pi의 agent-loop.ts](pi/agent-loop.md)
+- [Pi의 openai-responses.ts](pi/openai-responses.md)
+
+## Codex Core
+
+- [Unrolling the Codex agent loop](codex-core/unrolling-the-codex-agent-loop.md)
+- [Unlocking the Codex harness: App Server](codex-core/app-server.md)
+- [Codex 공개 저장소](codex-core/repository.md)
+
+## Agents API
+
+- [Agents API Architecture](agents-api/architecture.md)
+- [Agents API Self-hosted sandboxes](agents-api/self-hosted-sandboxes.md)
+- [OpenAI API 문서 포털](agents-api/openai-api-docs-index.md)
+
+## 자체 모델 서빙
+
+- [vLLM](model-serving/vllm.md)
+- [Hugging Face Transformers](model-serving/transformers.md)
+- [XGrammar](model-serving/xgrammar.md)
