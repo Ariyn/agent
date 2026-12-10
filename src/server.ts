@@ -111,15 +111,22 @@ const server = createServer({ headersTimeout: 10_000, requestTimeout: 15_000 }, 
   if (response.destroyed) return;
 
   running = true;
-  const disconnected = new AbortController();
-  response.once("close", () => disconnected.abort());
-  const timeout = AbortSignal.timeout(turnTimeoutMs);
-  const signal = AbortSignal.any([timeout, disconnected.signal, shutdown.signal]);
+  const interrupted = new AbortController();
+  const timeout = new AbortController();
+  const stop = () => interrupted.abort();
+  const disconnect = () => {
+    if (!response.writableEnded) stop();
+  };
+  response.once("close", disconnect);
+  shutdown.signal.addEventListener("abort", stop, { once: true });
+  const timer = setTimeout(() => timeout.abort(), turnTimeoutMs);
+  timer.unref();
+  const signal = AbortSignal.any([timeout.signal, interrupted.signal]);
   try {
     sendJson(response, 200, await runAgent(input.prompt, signal));
   } catch {
     if (response.destroyed) return;
-    if (timeout.aborted) {
+    if (timeout.signal.aborted) {
       sendJson(response, 504, { error: "agent_timeout" });
     } else if (shutdown.signal.aborted) {
       sendJson(response, 503, { error: "agent_unavailable" });
@@ -128,6 +135,9 @@ const server = createServer({ headersTimeout: 10_000, requestTimeout: 15_000 }, 
       sendJson(response, 502, { error: "agent_failed" });
     }
   } finally {
+    clearTimeout(timer);
+    response.off("close", disconnect);
+    shutdown.signal.removeEventListener("abort", stop);
     running = false;
   }
 });

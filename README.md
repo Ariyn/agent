@@ -43,6 +43,21 @@ PLAYWRIGHT_BROWSERS_PATH=0 pnpm exec playwright install --only-shell chromium
 
 `read_page`는 `{ "url": "https://example.com/" }`을 받아 URL, 제목, 렌더링된 본문 텍스트, 본문이 잘렸는지를 반환합니다. 브라우저는 지정한 오리진의 GET과 HEAD 요청으로 동작하며, 리디렉션은 따라가지 않습니다. 실험이 켜진 경우 HTTP 응답의 `toolCalls`에 MCP 서버명, 도구명, 실행 상태가 포함됩니다.
 
+### 화면 관찰과 조작
+
+브라우저 조작 도구는 한 `POST /v1/run` 동안 같은 탭을 사용합니다. 첫 호출에서 `browser_observe`에 URL을 넘겨 페이지를 엽니다.
+
+| 도구 | 입력과 동작 |
+| --- | --- |
+| `browser_observe` | `{ url?, query? }`. 현재 뷰포트의 접근성 요소를 역할, 짧은 이름, 요소 참조와 함께 최대 24개 반환합니다. `query`로 결과를 좁힐 수 있습니다. |
+| `browser_click` | `{ ref }`. 관찰한 요소를 클릭합니다. |
+| `browser_type` | `{ ref, text }`. 관찰한 입력 필드의 텍스트를 바꿉니다. |
+| `browser_scroll` | `{ deltaY, ref? }`. 픽셀 단위로 문서를 스크롤합니다. `ref`가 있으면 요소를 포함한 가장 가까운 스크롤 영역을 사용합니다. 양수는 아래로 이동합니다. |
+
+조작 후에는 `browser_observe`를 다시 호출해 새 요소 참조를 받습니다. Codex는 클릭, 입력, 스크롤 도구를 개별 승인 대화 없이 호출합니다. 조작 세션은 지정한 오리진의 HTTP 요청을 허용하므로 폼 제출과 같은 동작도 시도할 수 있습니다. 관찰 범위는 최상위 문서이며, 탭은 에이전트 실행이 끝날 때 닫힙니다.
+
+`pnpm test:browser`는 로컬 테스트 페이지에서 요소 관찰, 입력, 클릭, 스크롤, 이전 참조 거부를 검증합니다.
+
 ## Docker로 실행
 
 아래 명령은 기본 에이전트 컨테이너를 실행합니다. Chromium을 사용하는 도구 실험은 위의 로컬 실행 절차를 따릅니다.
