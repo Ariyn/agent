@@ -2,6 +2,8 @@
 
 [Agent Harness Engineering](Agent%20Harness%20Engineering%20-%20Pi,%20Codex%20Core,%20Agents%20API,%20Responses%20API.md)에서 참조한 19개 자료를 요약했다. 각 요약에는 해당 자료의 출처와 자체 하네스에서 확인할 사항을 담았다.
 
+[실습 로드맵](roadmap.md)은 Go CLI에서 시작해 현재 Codex SDK 서비스와 비교하기까지의 구현 순서와 완료 기준을 제시한다.
+
 Go로 최소 루프를 읽는 순서는 [Function calling](responses-api/function-calling.md) → [Responses streaming events](responses-api/streaming-events.md) → [Pi agent-loop.ts](pi/agent-loop.md)다.
 
 ## Responses API
