@@ -32,7 +32,9 @@
     "box_offers": [
       {"source": "joyhobby", "krw": 340000, "observed": "상품 상세에 장바구니와 바로 구매 버튼 표시. 실재고와 결제는 확인하지 않음."},
       {"source": "forplus", "krw": 306000, "observed": "최대주문수량 0개로 표시."},
-      {"source": "lizstudio", "krw": 272000, "observed": "품절 표시."}
+      {"source": "lizstudio", "krw": 272000, "observed": "품절 표시."},
+      {"source": "warhammer_kr_shop", "krw": 340000, "observed_on": "2026-12-11", "observed": "대한민국 공식몰에서 장바구니에 추가 버튼이 활성화되어 있음. 결제 단계의 재고는 미확인."},
+      {"source": "funforge_box", "krw": 306000, "observed_on": "2026-12-11", "observed": "정가 340,000원, 할인가 306,000원. 품절 표시."}
     ],
     "budget_krw": {
       "basis": "국내 권장가 및 판매가 사례에서 잡은 단가 추정. 아래 색은 각각 1통이며 현재 같은 매장에서 모두 구매 가능하다는 의미는 아니다. 배송비, 붓, 니퍼, 접착제는 합계에서 제외.",
@@ -57,6 +59,8 @@
       "joyhobby": "https://joyhobby.co.kr/mall/item.asp?itemid=678381&siteid=joyhobby",
       "forplus": "https://www.forplus.co.kr/product/1127-%EB%B0%9C%EB%A7%A4-necrons-disciples-of-the-nekrosor/2520/category/56/display/1/",
       "lizstudio": "https://tcg.lizstudio.co.kr/p/necrons-disciples-of-the-nekrosor",
+      "warhammer_kr_shop": "https://www.warhammer.com/ko-KR/shop/necrons-disciples-of-the-nekrosor-2026",
+      "funforge_box": "https://funforge.co.kr/product/detail.html?cate_no=124&display_group=1&product_no=5685",
       "base_prices": "https://futurespace.co.kr/category/%EB%B2%A0%EC%9D%B4%EC%8A%A4-base/199/",
       "layer_prices": "https://www.funforge.co.kr/product/list.html?cate_no=806&page=5",
       "purple_price": "https://asemhobby.co.kr/shop/shopdetail.html?branduid=12309484",
