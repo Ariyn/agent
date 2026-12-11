@@ -40,7 +40,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	envFile := flags.String("env-file", "", "path to a dotenv file")
 	workspacePath := flags.String("workspace", "", "directory to expose to the read_file tool")
 	toolsFile := flags.String("tools-file", "", "path to a JSON tool manifest (defaults to the built-in manifest)")
-	manageTools := flags.Bool("manage-tools", false, "expose mcp_add to update the specified tool manifest")
+	manageTools := flags.Bool("manage-tools", false, "expose MCP management tools to update the specified tool manifest")
 	playwrightScript := flags.String("playwright-mcp", "../src/playwright-mcp.ts", "path to the Playwright MCP script")
 	webSearch := flags.String("web-search", "", "web search mode: live, indexed, cached, or disabled")
 	maxToolCalls := flags.Int("max-tool-calls", 12, "hosted tool calls per model response with web search enabled (0 uses the API default)")

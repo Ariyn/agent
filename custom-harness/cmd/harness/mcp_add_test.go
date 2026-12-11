@@ -32,8 +32,8 @@ func TestMCPAddWritesOnlyValidatedBindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cleanup()
-	if len(functions) != 1 || functions[0].Definition.Name != mcpAddName {
-		t.Fatal("management run must expose mcp_add")
+	if len(functions) != 2 || functions[0].Definition.Name != mcpAddName || functions[1].Definition.Name != mcpRemoveName {
+		t.Fatal("management run must expose mcp_add and mcp_remove")
 	}
 	add := functions[0].Call
 	args := `{"server":"fixture","connection":{"transport":"streamable_http","url":"` + url + `"},"tools":[{"name":"public_echo","tool":"echo"}]}`
@@ -64,7 +64,7 @@ func TestMCPAddWritesOnlyValidatedBindings(t *testing.T) {
 			t.Fatal("failed registration changed the manifest")
 		}
 	}
-	if len(config.tools.Tools) != 0 || len(functions) != 1 {
+	if len(config.tools.Tools) != 0 || len(functions) != 2 {
 		t.Fatal("registration mutated the active run")
 	}
 

@@ -96,7 +96,7 @@ func (config runConfig) addMCP(ctx context.Context, input mcpAddInput) (mcpAddRe
 	bindings := make(map[string]string, len(input.Tools))
 	result := mcpAddResult{Status: "already_exists", Server: input.Server, AvailableFrom: "next_run"}
 	for _, tool := range input.Tools {
-		if !functionName.MatchString(tool.Name) || tool.Name == mcpAddName || strings.TrimSpace(tool.Tool) == "" {
+		if !functionName.MatchString(tool.Name) || isMCPManagementTool(tool.Name) || strings.TrimSpace(tool.Tool) == "" {
 			return mcpAddResult{}, fmt.Errorf("invalid MCP tool binding %q", tool.Name)
 		}
 		if _, exists := bindings[tool.Name]; exists {

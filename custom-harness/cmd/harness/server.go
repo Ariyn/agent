@@ -93,7 +93,7 @@ func agentResponse(run harness.Result, config runConfig) (httpapi.Result, error)
 	if len(mcpTools) != 0 || config.manageTools {
 		calls := make([]httpapi.ToolCall, 0, len(run.ToolCalls))
 		for _, call := range run.ToolCalls {
-			if mcpTools[call.Name] || (config.manageTools && call.Name == mcpAddName) {
+			if mcpTools[call.Name] || (config.manageTools && isMCPManagementTool(call.Name)) {
 				calls = append(calls, httpapi.ToolCall{Server: call.Server, Tool: call.Name, Status: call.Status})
 			}
 		}

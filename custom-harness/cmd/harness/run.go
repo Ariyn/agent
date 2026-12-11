@@ -51,9 +51,6 @@ func (config runConfig) prepare(ctx context.Context, prompt string) (request res
 
 	bindings := make(map[string]map[string]string)
 	for _, tool := range config.tools.Tools {
-		if config.manageTools && tool.Name == mcpAddName {
-			return request, nil, nil, fmt.Errorf("managed tool name %q conflicts with the internal tool", mcpAddName)
-		}
 		if tool.Kind == "mcp" && config.toolEnabled(tool) {
 			if bindings[tool.Server] == nil {
 				bindings[tool.Server] = make(map[string]string)
@@ -63,6 +60,13 @@ func (config runConfig) prepare(ctx context.Context, prompt string) (request res
 	}
 	var workspace *os.Root
 	servers := make(map[string]map[string]harness.Function)
+	mcpContext := ctx
+	if config.manageTools {
+		// Leave time for management calls when a configured MCP server is unreachable.
+		var cancel context.CancelFunc
+		mcpContext, cancel = context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+	}
 	webSearch := false
 	for _, tool := range config.tools.Tools {
 		if !config.toolEnabled(tool) {
@@ -82,25 +86,31 @@ func (config runConfig) prepare(ctx context.Context, prompt string) (request res
 			function.Definition.Name = tool.Name
 			functions = append(functions, function)
 		case "mcp":
-			if servers[tool.Server] == nil {
-				tools, closeServer, err := config.openMCP(ctx, tool.Server, bindings[tool.Server])
-				if err != nil {
-					return request, nil, nil, fmt.Errorf("MCP server %q: %w", tool.Server, err)
-				}
+			if _, attempted := servers[tool.Server]; !attempted {
+				tools, closeServer, err := config.openMCP(mcpContext, tool.Server, bindings[tool.Server])
 				servers[tool.Server] = tools
+				if err != nil {
+					if !config.manageTools {
+						return request, nil, nil, fmt.Errorf("MCP server %q: %w", tool.Server, err)
+					}
+					request.Instructions += fmt.Sprintf(" MCP server %q is registered but its tools could not be loaded for this run.", tool.Server)
+					continue
+				}
 				cleanups = append(cleanups, closeServer)
 				if config.tools.Servers[tool.Server].Preset == "playwright" {
 					request.Instructions += " " + browserInstructions
 				}
 			}
-			functions = append(functions, servers[tool.Server][tool.Name])
+			if function, ok := servers[tool.Server][tool.Name]; ok {
+				functions = append(functions, function)
+			}
 		case "hosted":
 			webSearch = true
 		}
 	}
 	if config.manageTools {
-		functions = append(functions, config.mcpAddFunction())
-		request.Instructions += " Call mcp_add only when the user directly requests adding an MCP server or tool. Use connection details from the user or the current configuration."
+		functions = append(functions, config.mcpAddFunction(), config.mcpRemoveFunction())
+		request.Instructions += " Call mcp_add only when the user directly requests adding an MCP server or tool. Use connection details from the user or the current configuration. Call mcp_remove only when the user directly requests removing the named MCP server and its tool bindings."
 	}
 	harness.ConfigureFunctions(&request, functions)
 	if webSearch {
@@ -114,6 +124,9 @@ func (config runConfig) prepare(ctx context.Context, prompt string) (request res
 }
 
 func (config runConfig) toolEnabled(tool toolDeclaration) bool {
+	if config.manageTools && isMCPManagementTool(tool.Name) {
+		return false
+	}
 	switch tool.Kind {
 	case "local":
 		return config.workspacePath != ""
@@ -127,6 +140,9 @@ func (config runConfig) toolEnabled(tool toolDeclaration) bool {
 }
 
 func (config runConfig) openMCP(ctx context.Context, name string, bindings map[string]string) (map[string]harness.Function, func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	server := config.tools.Servers[name]
 	var transport mcp.Transport
 	cleanup := func() {}
