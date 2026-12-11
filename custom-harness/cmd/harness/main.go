@@ -40,6 +40,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	workspacePath := flags.String("workspace", "", "directory to expose to the read_file tool")
 	playwrightScript := flags.String("playwright-mcp", "../src/playwright-mcp.ts", "path to the Playwright MCP script")
 	webSearch := flags.String("web-search", "", "web search mode: live, indexed, cached, or disabled")
+	maxToolCalls := flags.Int("max-tool-calls", 12, "hosted tool calls per model response with web search enabled (0 uses the API default)")
 	listen := flags.String("listen", "", "serve the HTTP API at this address instead of running a prompt")
 	stream := flags.Bool("stream", false, "stream model text to stdout")
 	events := flags.String("events", "", "append ordered run events to a JSONL file")
@@ -56,6 +57,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	if *listen != "" && (*prompt != "" || *dryRun || *rawJSON) {
 		return errors.New("-listen cannot be combined with -prompt, -dry-run, or -json")
+	}
+	if *maxToolCalls < 0 {
+		return errors.New("-max-tool-calls cannot be negative")
 	}
 
 	dotenv, err := loadDotenv(*envFile)
@@ -87,7 +91,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	config := runConfig{
 		model: selectedModel, instructions: *instructions, workspacePath: *workspacePath,
-		webSearchMode: mode, playwrightOrigin: configValue(dotenv, "PLAYWRIGHT_ORIGIN"),
+		webSearchMode: mode, maxToolCalls: *maxToolCalls, playwrightOrigin: configValue(dotenv, "PLAYWRIGHT_ORIGIN"),
 		playwrightScript: *playwrightScript, stream: *stream || *listen != "",
 	}
 	if *dryRun {

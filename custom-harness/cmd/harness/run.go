@@ -21,6 +21,7 @@ type runConfig struct {
 	playwrightOrigin string
 	playwrightScript string
 	webSearchMode    string
+	maxToolCalls     int
 	stream           bool
 	client           *http.Client
 }
@@ -57,6 +58,7 @@ func (config runConfig) prepare(ctx context.Context, prompt string) (responses.R
 	}
 	harness.ConfigureFunctions(&request, functions)
 	if config.webSearchMode != "disabled" {
+		request.MaxToolCalls = config.maxToolCalls
 		request.Tools = append(request.Tools, responses.WebSearchTool{
 			Type: "web_search", ExternalWebAccess: config.webSearchMode == "live",
 		})

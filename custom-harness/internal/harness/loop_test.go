@@ -170,14 +170,22 @@ func TestRunCancelsToolWithoutSendingAnotherRequest(t *testing.T) {
 func TestRunRecordsStreamedSearchOnce(t *testing.T) {
 	respond := func(_ context.Context, _ responses.Request, emit func(responses.StreamEvent)) (responses.Response, error) {
 		var response responses.Response
-		if err := json.Unmarshal([]byte(`{"status":"completed","output":[{"type":"web_search_call","id":"ws_test","action":{"type":"search","queries":["one","two"]}}]}`), &response); err != nil {
+		if err := json.Unmarshal([]byte(`{"status":"completed","output":[{"type":"web_search_call","id":"ws_search","action":{"type":"search","queries":["one","two"]}},{"type":"web_search_call","id":"ws_open","action":{"type":"open_page"}}]}`), &response); err != nil {
 			return response, err
 		}
 		emit(responses.StreamEvent{Type: "response.output_item.done", Item: &response.Output[0]})
 		return response, nil
 	}
-	result, err := Run(context.Background(), responses.Request{}, respond, nil, func(Event) {})
+	var actions []string
+	result, err := Run(context.Background(), responses.Request{}, respond, nil, func(event Event) {
+		if event.Type == "web_search.action" {
+			actions = append(actions, event.Action)
+		}
+	})
 	if err != nil || strings.Join(result.WebSearches, " ") != "one two" {
 		t.Fatalf("unexpected search results: %v, %v", result.WebSearches, err)
+	}
+	if got := strings.Join(actions, " "); got != "search open_page" {
+		t.Fatalf("unexpected actions: %v", actions)
 	}
 }

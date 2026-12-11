@@ -61,3 +61,36 @@ func TestAPIKeyPrecedence(t *testing.T) {
 		t.Fatal("did not fall back to .env")
 	}
 }
+
+func TestDryRunSetsHostedToolBudgetOnlyWithWebSearch(t *testing.T) {
+	t.Setenv("PLAYWRIGHT_ORIGIN", "")
+	envFile := filepath.Join(t.TempDir(), ".env")
+	if err := os.WriteFile(envFile, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"default", []string{"-web-search", "live"}, "12"},
+		{"override", []string{"-web-search", "cached", "-max-tool-calls", "20"}, "20"},
+		{"API default", []string{"-web-search", "live", "-max-tool-calls", "0"}, ""},
+		{"search disabled", []string{"-web-search", "disabled"}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			args := append([]string{"-env-file", envFile, "-model", "example-model", "-prompt", "test", "-dry-run"}, tt.args...)
+			var stdout bytes.Buffer
+			if err := run(context.Background(), args, &stdout, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			var request map[string]json.RawMessage
+			if err := json.Unmarshal(stdout.Bytes(), &request); err != nil {
+				t.Fatal(err)
+			}
+			if got := string(request["max_tool_calls"]); got != tt.want {
+				t.Fatalf("max_tool_calls = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

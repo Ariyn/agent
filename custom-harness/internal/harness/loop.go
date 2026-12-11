@@ -29,6 +29,7 @@ type Event struct {
 	CallID     string `json:"call_id,omitempty"`
 	Tool       string `json:"tool,omitempty"`
 	Server     string `json:"server,omitempty"`
+	Action     string `json:"action,omitempty"`
 	Query      string `json:"query,omitempty"`
 	Delta      string `json:"delta,omitempty"`
 }
@@ -83,16 +84,20 @@ func Run(ctx context.Context, request responses.Request, respond Respond, functi
 		}
 		result.FinalRound = round
 		record(Event{Round: round, Type: "model.started"})
-		foundSearches := make(map[string]bool)
+		foundSearchCalls := make(map[string]bool)
 		recordSearch := func(item responses.OutputItem) {
-			if item.Type != "web_search_call" || item.Action == nil || item.Action.Type != "search" {
+			if item.Type != "web_search_call" || item.Action == nil {
 				return
 			}
 			if item.ID != "" {
-				if foundSearches[item.ID] {
+				if foundSearchCalls[item.ID] {
 					return
 				}
-				foundSearches[item.ID] = true
+				foundSearchCalls[item.ID] = true
+			}
+			record(Event{Round: round, Type: "web_search.action", Status: item.Status, CallID: item.ID, Action: item.Action.Type})
+			if item.Action.Type != "search" {
+				return
 			}
 			queries := item.Action.Queries
 			if len(queries) == 0 {

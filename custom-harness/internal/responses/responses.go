@@ -17,6 +17,7 @@ type Request struct {
 	Instructions string   `json:"instructions,omitempty"`
 	Input        []any    `json:"input"`
 	Tools        []any    `json:"tools,omitempty"`
+	MaxToolCalls int      `json:"max_tool_calls,omitempty"`
 	Include      []string `json:"include,omitempty"`
 	Stream       bool     `json:"stream"`
 	Store        bool     `json:"store"`

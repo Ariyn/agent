@@ -112,6 +112,8 @@ PLAYWRIGHT_ORIGIN=http://127.0.0.1:8767 go -C custom-harness run ./cmd/harness \
 
 웹 검색은 `-web-search` 또는 `CODEX_WEB_SEARCH_MODE`로 설정한다. 미지정 시 CLI의 기본값은 `disabled`이고 HTTP 서버의 기본값은 `live`다. `live`는 외부 웹 접근을 허용한다. `cached`와 `indexed`는 Responses API의 캐시·인덱스 전용 모드로 실행한다. Codex의 `indexed`는 검색 인덱스가 허용하는 외부 접근도 지원하므로 Go의 `indexed`가 허용하는 접근 범위는 더 좁다. [Responses 웹 검색](https://developers.openai.com/api/docs/guides/tools-web-search), [Codex 웹 검색](https://learn.chatgpt.com/docs/web-search)
 
+웹 검색을 켜면 모델 응답 한 건당 Responses 내장 도구 호출 상한은 기본 12회다. `-max-tool-calls`로 조정할 수 있고, `-max-tool-calls 0`은 API 기본 동작을 사용한다. JSONL의 `web_search.action`은 도구 호출 단위이고, `web_search.completed`는 검색어 단위다. [Responses API 요청 명세](https://developers.openai.com/api/reference/resources/responses/methods/create)
+
 ## HTTP 서비스
 
 `AGENT_API_TOKEN`을 환경이나 `.env`에 설정하고, 기존 SDK 서비스를 비교 기준으로 실행할 수 있도록 별도 포트에 띄운다.
