@@ -15,12 +15,21 @@ import (
 
 func serve(ctx context.Context, addr, token string, config runConfig, emit func(harness.Event), log io.Writer) error {
 	handler, err := httpapi.NewHandler(ctx, token, 120*time.Second, func(ctx context.Context, prompt string) (httpapi.Result, error) {
-		result, err := config.run(ctx, prompt, emit)
+		requestConfig := config
+		if config.toolsPath != "" {
+			tools, err := loadTools(config.toolsPath)
+			if err != nil {
+				fmt.Fprintln(log, "harness run:", err)
+				return httpapi.Result{}, err
+			}
+			requestConfig.tools = tools
+		}
+		result, err := requestConfig.run(ctx, prompt, emit)
 		if err != nil {
 			fmt.Fprintln(log, "harness run:", err)
 			return httpapi.Result{}, err
 		}
-		return agentResponse(result, config)
+		return agentResponse(result, requestConfig)
 	})
 	if err != nil {
 		return err
@@ -81,10 +90,10 @@ func agentResponse(run harness.Result, config runConfig) (httpapi.Result, error)
 		}
 		response.WebSearches = &searches
 	}
-	if len(mcpTools) != 0 {
+	if len(mcpTools) != 0 || config.manageTools {
 		calls := make([]httpapi.ToolCall, 0, len(run.ToolCalls))
 		for _, call := range run.ToolCalls {
-			if mcpTools[call.Name] {
+			if mcpTools[call.Name] || (config.manageTools && call.Name == mcpAddName) {
 				calls = append(calls, httpapi.ToolCall{Server: call.Server, Tool: call.Name, Status: call.Status})
 			}
 		}

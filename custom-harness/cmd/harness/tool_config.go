@@ -19,25 +19,25 @@ var defaultTools []byte
 var functionName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 type toolConfig struct {
-	Servers map[string]mcpServerConfig `json:"mcp_servers"`
+	Servers map[string]mcpServerConfig `json:"mcp_servers,omitempty"`
 	Tools   []toolDeclaration          `json:"tools"`
 }
 
 type toolDeclaration struct {
 	Name    string `json:"name"`
 	Kind    string `json:"kind"`
-	Handler string `json:"handler"`
-	Server  string `json:"server"`
-	Tool    string `json:"tool"`
-	Type    string `json:"type"`
+	Handler string `json:"handler,omitempty"`
+	Server  string `json:"server,omitempty"`
+	Tool    string `json:"tool,omitempty"`
+	Type    string `json:"type,omitempty"`
 }
 
 type mcpServerConfig struct {
 	Transport string   `json:"transport"`
-	Preset    string   `json:"preset"`
-	Command   string   `json:"command"`
-	Args      []string `json:"args"`
-	URL       string   `json:"url"`
+	Preset    string   `json:"preset,omitempty"`
+	Command   string   `json:"command,omitempty"`
+	Args      []string `json:"args,omitempty"`
+	URL       string   `json:"url,omitempty"`
 }
 
 func loadTools(path string) (toolConfig, error) {
@@ -58,36 +58,47 @@ func loadTools(path string) (toolConfig, error) {
 
 func parseTools(data []byte) (toolConfig, error) {
 	var config toolConfig
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&config); err != nil {
+	if err := decodeStrictJSON(data, &config); err != nil {
 		return config, err
 	}
-	if decoder.Decode(new(any)) != io.EOF {
-		return config, errors.New("expected one JSON object")
+	return config, config.validate()
+}
+
+func decodeStrictJSON(data []byte, value any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(value); err != nil {
+		return err
 	}
+	if decoder.Decode(new(any)) != io.EOF {
+		return errors.New("expected one JSON object")
+	}
+	return nil
+}
+
+func (config toolConfig) validate() error {
 	if config.Tools == nil {
-		return config, errors.New("tools must be an array")
+		return errors.New("tools must be an array")
 	}
 	for name, server := range config.Servers {
 		if !functionName.MatchString(name) {
-			return config, fmt.Errorf("invalid MCP server name %q", name)
+			return fmt.Errorf("invalid MCP server name %q", name)
 		}
 		if err := server.validate(); err != nil {
-			return config, fmt.Errorf("MCP server %q: %w", name, err)
+			return fmt.Errorf("MCP server %q: %w", name, err)
 		}
 	}
 	names := make(map[string]bool, len(config.Tools))
 	for _, tool := range config.Tools {
 		if !functionName.MatchString(tool.Name) || names[tool.Name] {
-			return config, fmt.Errorf("invalid or duplicate tool name %q", tool.Name)
+			return fmt.Errorf("invalid or duplicate tool name %q", tool.Name)
 		}
 		names[tool.Name] = true
 		if err := tool.validate(config.Servers); err != nil {
-			return config, fmt.Errorf("tool %q: %w", tool.Name, err)
+			return fmt.Errorf("tool %q: %w", tool.Name, err)
 		}
 	}
-	return config, nil
+	return nil
 }
 
 func (tool toolDeclaration) validate(servers map[string]mcpServerConfig) error {

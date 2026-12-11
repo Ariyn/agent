@@ -138,6 +138,20 @@ CLI와 HTTP 서비스는 같은 [기본 선언](cmd/harness/tools.default.json)�
 
 `read_file`은 `-workspace`가 있어야 활성화된다. Playwright 프리셋은 `PLAYWRIGHT_ORIGIN`을 설정해야 활성화된다. `web_search`는 기존 웹 검색 모드와 호출 상한을 적용한다. `-dry-run`은 MCP 서버에서 도구 스키마를 조회한 뒤 Responses 요청을 출력한다.
 
+### 내부 도구로 MCP 추가
+
+`-manage-tools`와 기존 `-tools-file`을 함께 지정하면 하네스가 모델에 `mcp_add`를 제공한다. 등록 목록을 새로 시작하려면 도구 파일에 `{"tools":[]}`를 저장한다. `-listen`과 함께 쓰면 서비스 토큰으로 인증된 요청에도 이 도구가 노출된다.
+
+```sh
+go -C custom-harness run ./cmd/harness -model gpt-6-luna \
+  -tools-file tools.json -manage-tools \
+  -prompt 'https://tools.example.com/mcp를 inventory 서버로 등록하고 lookup을 lookup_stock으로 노출해줘.'
+```
+
+`mcp_add`는 `server`, 추가할 `tools`의 노출 이름 `name`과 서버 도구 이름 `tool`, 새 HTTP 서버의 `connection`을 받는다. 기존 서버의 도구를 등록할 때는 `connection`을 생략한다. STDIO 서버의 실행 명령은 도구 파일에서 미리 지정한다.
+
+서버의 도구 목록을 확인한 뒤 서버와 도구 설정을 함께 저장한다. 같은 설정을 반복하면 `already_exists`를 반환하며, 이름 충돌이나 검증 실패 시 기존 설정을 보존한다. CLI는 다음 실행부터 추가한 도구를 노출한다. `-tools-file`로 실행하는 HTTP 서비스는 다음 요청부터 반영한다.
+
 ## HTTP 서비스
 
 `AGENT_API_TOKEN`을 환경이나 `.env`에 설정하고, 기존 SDK 서비스를 비교 기준으로 실행할 수 있도록 별도 포트에 띄운다.

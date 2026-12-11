@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -39,6 +40,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	envFile := flags.String("env-file", "", "path to a dotenv file")
 	workspacePath := flags.String("workspace", "", "directory to expose to the read_file tool")
 	toolsFile := flags.String("tools-file", "", "path to a JSON tool manifest (defaults to the built-in manifest)")
+	manageTools := flags.Bool("manage-tools", false, "expose mcp_add to update the specified tool manifest")
 	playwrightScript := flags.String("playwright-mcp", "../src/playwright-mcp.ts", "path to the Playwright MCP script")
 	webSearch := flags.String("web-search", "", "web search mode: live, indexed, cached, or disabled")
 	maxToolCalls := flags.Int("max-tool-calls", 12, "hosted tool calls per model response with web search enabled (0 uses the API default)")
@@ -61,6 +63,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	if *maxToolCalls < 0 {
 		return errors.New("-max-tool-calls cannot be negative")
+	}
+	toolsPath := *toolsFile
+	if *manageTools {
+		if toolsPath == "" {
+			return errors.New("-manage-tools requires -tools-file")
+		}
+		path, err := filepath.EvalSymlinks(toolsPath)
+		if err != nil {
+			return fmt.Errorf("resolve managed tools file: %w", err)
+		}
+		toolsPath = path
 	}
 
 	dotenv, err := loadDotenv(*envFile)
@@ -90,7 +103,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	default:
 		return errors.New("web search mode must be live, indexed, cached, or disabled")
 	}
-	tools, err := loadTools(*toolsFile)
+	tools, err := loadTools(toolsPath)
 	if err != nil {
 		return err
 	}
@@ -98,6 +111,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		model: selectedModel, instructions: *instructions, workspacePath: *workspacePath,
 		webSearchMode: mode, maxToolCalls: *maxToolCalls, playwrightOrigin: configValue(dotenv, "PLAYWRIGHT_ORIGIN"),
 		playwrightScript: *playwrightScript, stream: *stream || *listen != "", tools: tools,
+		toolsPath: toolsPath, manageTools: *manageTools,
 	}
 	if *dryRun {
 		request, _, closeTools, err := config.prepare(ctx, *prompt)

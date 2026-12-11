@@ -30,6 +30,8 @@ type runConfig struct {
 	stream           bool
 	client           *http.Client
 	tools            toolConfig
+	toolsPath        string
+	manageTools      bool
 }
 
 func (config runConfig) prepare(ctx context.Context, prompt string) (request responses.Request, functions []harness.Function, cleanup func(), err error) {
@@ -49,6 +51,9 @@ func (config runConfig) prepare(ctx context.Context, prompt string) (request res
 
 	bindings := make(map[string]map[string]string)
 	for _, tool := range config.tools.Tools {
+		if config.manageTools && tool.Name == mcpAddName {
+			return request, nil, nil, fmt.Errorf("managed tool name %q conflicts with the internal tool", mcpAddName)
+		}
 		if tool.Kind == "mcp" && config.toolEnabled(tool) {
 			if bindings[tool.Server] == nil {
 				bindings[tool.Server] = make(map[string]string)
@@ -92,6 +97,10 @@ func (config runConfig) prepare(ctx context.Context, prompt string) (request res
 		case "hosted":
 			webSearch = true
 		}
+	}
+	if config.manageTools {
+		functions = append(functions, config.mcpAddFunction())
+		request.Instructions += " Call mcp_add only when the user directly requests adding an MCP server or tool. Use connection details from the user or the current configuration."
 	}
 	harness.ConfigureFunctions(&request, functions)
 	if webSearch {

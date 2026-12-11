@@ -63,7 +63,8 @@ func TestToolConfigRejectsInvalidBindings(t *testing.T) {
 	}
 }
 
-func TestDeclaredHTTPMCPToolRoundTrip(t *testing.T) {
+func startEchoMCP(t *testing.T) string {
+	t.Helper()
 	server := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, nil)
 	server.AddTool(&mcp.Tool{
 		Name: "echo", Description: "Echo the text", InputSchema: json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}`),
@@ -76,8 +77,12 @@ func TestDeclaredHTTPMCPToolRoundTrip(t *testing.T) {
 	})
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
 	httpServer := httptest.NewServer(handler)
-	defer httpServer.Close()
-	manifest := `{"mcp_servers":{"fixture":{"transport":"streamable_http","url":"` + httpServer.URL + `"}},` +
+	t.Cleanup(httpServer.Close)
+	return httpServer.URL
+}
+
+func TestDeclaredHTTPMCPToolRoundTrip(t *testing.T) {
+	manifest := `{"mcp_servers":{"fixture":{"transport":"streamable_http","url":"` + startEchoMCP(t) + `"}},` +
 		`"tools":[{"name":"public_echo","kind":"mcp","server":"fixture","tool":"echo"},{"name":"web_search","kind":"hosted","type":"web_search"}]}`
 	tools, err := parseTools([]byte(manifest))
 	if err != nil {
