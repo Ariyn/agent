@@ -17,27 +17,30 @@ type Function struct {
 	Definition responses.FunctionTool
 	Server     string
 	Call       func(context.Context, string) (string, error)
+	MCP        bool
 }
 
 type Event struct {
-	RunID      string `json:"run_id"`
-	Seq        int    `json:"seq"`
-	Round      int    `json:"round,omitempty"`
-	Type       string `json:"type"`
-	Status     string `json:"status,omitempty"`
-	ResponseID string `json:"response_id,omitempty"`
-	CallID     string `json:"call_id,omitempty"`
-	Tool       string `json:"tool,omitempty"`
-	Server     string `json:"server,omitempty"`
-	Action     string `json:"action,omitempty"`
-	Query      string `json:"query,omitempty"`
-	Delta      string `json:"delta,omitempty"`
+	RunID      string   `json:"run_id"`
+	Seq        int      `json:"seq"`
+	Round      int      `json:"round,omitempty"`
+	Type       string   `json:"type"`
+	Status     string   `json:"status,omitempty"`
+	ResponseID string   `json:"response_id,omitempty"`
+	CallID     string   `json:"call_id,omitempty"`
+	Tool       string   `json:"tool,omitempty"`
+	Server     string   `json:"server,omitempty"`
+	Action     string   `json:"action,omitempty"`
+	Query      string   `json:"query,omitempty"`
+	Delta      string   `json:"delta,omitempty"`
+	ToolNames  []string `json:"tool_names,omitempty"`
 }
 
 type ToolCall struct {
 	Server string
 	Name   string
 	Status string
+	MCP    bool
 }
 
 type Result struct {
@@ -60,11 +63,24 @@ func ConfigureFunctions(request *responses.Request, functions []Function) {
 	}
 }
 
-func Run(ctx context.Context, request responses.Request, respond Respond, functions []Function, emit func(Event)) (result Result, err error) {
+func Run(ctx context.Context, request responses.Request, respond Respond, functions []Function, emit func(Event)) (Result, error) {
+	return RunWithToolRefresh(ctx, request, respond, functions, emit, nil)
+}
+
+// RefreshTools runs after all calls from a model response have completed. It may
+// update the request and return the matching functions for the next response.
+// A nil list keeps the current registry. An error must leave the request intact.
+type RefreshTools func(context.Context, *responses.Request) ([]Function, error)
+
+func RunWithToolRefresh(ctx context.Context, request responses.Request, respond Respond, functions []Function, emit func(Event), refresh RefreshTools) (result Result, err error) {
 	registry := make(map[string]Function, len(functions))
-	for _, function := range functions {
-		registry[function.Definition.Name] = function
+	register := func(functions []Function) {
+		clear(registry)
+		for _, function := range functions {
+			registry[function.Definition.Name] = function
+		}
 	}
+	register(functions)
 	runID := rand.Text()
 	seq := 0
 	record := func(event Event) {
@@ -83,7 +99,18 @@ func Run(ctx context.Context, request responses.Request, respond Respond, functi
 			return result, err
 		}
 		result.FinalRound = round
-		record(Event{Round: round, Type: "model.started"})
+		start := Event{Round: round, Type: "model.started"}
+		if refresh != nil {
+			for _, tool := range request.Tools {
+				switch def := tool.(type) {
+				case responses.FunctionTool:
+					start.ToolNames = append(start.ToolNames, def.Name)
+				case responses.WebSearchTool:
+					start.ToolNames = append(start.ToolNames, def.Type)
+				}
+			}
+		}
+		record(start)
 		foundSearchCalls := make(map[string]bool)
 		recordSearch := func(item responses.OutputItem) {
 			if item.Type != "web_search_call" || item.Action == nil {
@@ -192,12 +219,28 @@ func Run(ctx context.Context, request responses.Request, respond Respond, functi
 				return result, err
 			}
 			record(event)
-			result.ToolCalls = append(result.ToolCalls, ToolCall{Server: function.Server, Name: call.Name, Status: event.Status})
+			result.ToolCalls = append(result.ToolCalls, ToolCall{Server: function.Server, Name: call.Name, Status: event.Status, MCP: function.MCP})
 			request.Input = append(request.Input, responses.FunctionCallOutput{
 				Type:   "function_call_output",
 				CallID: call.CallID,
 				Output: output,
 			})
+		}
+		if refresh != nil {
+			next, err := refresh(ctx, &request)
+			if err != nil {
+				if ctx.Err() != nil {
+					return result, ctx.Err()
+				}
+				record(Event{Round: round, Type: "tools.refresh_failed", Status: "failed"})
+				notice := " The saved MCP settings could not be activated in this run. Use the currently listed tools."
+				if !strings.Contains(request.Instructions, notice) {
+					request.Instructions += notice
+				}
+			} else if next != nil {
+				register(next)
+				record(Event{Round: round, Type: "tools.refreshed", Status: "completed"})
+			}
 		}
 	}
 }

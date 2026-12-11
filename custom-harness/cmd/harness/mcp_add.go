@@ -30,6 +30,7 @@ type mcpAddResult struct {
 	Server        string   `json:"server"`
 	Tools         []string `json:"tools"`
 	AvailableFrom string   `json:"available_from"`
+	Activation    string   `json:"activation,omitempty"`
 }
 
 func (config runConfig) mcpAddFunction() harness.Function {
@@ -37,7 +38,7 @@ func (config runConfig) mcpAddFunction() harness.Function {
 		Definition: responses.FunctionTool{
 			Type: "function",
 			Name: mcpAddName,
-			Description: "Register selected MCP tools for future runs. For a new server, supply a Streamable HTTP connection. " +
+			Description: "Register selected MCP tools and queue them for the next model round. For a new server, supply a Streamable HTTP connection. " +
 				"For a server already in the manifest, supply only its name and the tools to expose.",
 			Parameters: json.RawMessage(`{
 				"type": "object",
@@ -156,6 +157,7 @@ func (config runConfig) addMCP(ctx context.Context, input mcpAddInput) (mcpAddRe
 		result.Status = "added"
 	}
 	if result.Status == "already_exists" {
+		result.AvailableFrom, result.Activation = config.scheduleToolRefresh(latest, input.Server)
 		return result, nil
 	}
 	if err := latest.validate(); err != nil {
@@ -165,12 +167,13 @@ func (config runConfig) addMCP(ctx context.Context, input mcpAddInput) (mcpAddRe
 	if !config.toolEnabled(toolDeclaration{Kind: "mcp", Server: input.Server}) {
 		return mcpAddResult{}, fmt.Errorf("MCP server %q is disabled for this run", input.Server)
 	}
-	_, closeSession, err = config.openMCP(ctx, input.Server, bindings)
+	_, closeSession, err = config.bindMCP(ctx, input.Server, bindings, true)
 	if err != nil {
 		return mcpAddResult{}, fmt.Errorf("verify MCP server %q: %w", input.Server, err)
 	}
 	if err := saveToolsFile(ctx, config.toolsPath, latest); err != nil {
 		return mcpAddResult{}, fmt.Errorf("save tools file: %w", err)
 	}
+	result.AvailableFrom, result.Activation = config.scheduleToolRefresh(latest, input.Server)
 	return result, nil
 }

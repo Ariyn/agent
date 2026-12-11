@@ -32,9 +32,14 @@ type runConfig struct {
 	tools            toolConfig
 	toolsPath        string
 	manageTools      bool
+	roundTools       *roundToolState
 }
 
-func (config runConfig) prepare(ctx context.Context, prompt string) (request responses.Request, functions []harness.Function, cleanup func(), err error) {
+func (config runConfig) prepare(ctx context.Context, prompt string) (responses.Request, []harness.Function, func(), error) {
+	return config.prepareAfter(ctx, prompt, nil)
+}
+
+func (config runConfig) prepareAfter(ctx context.Context, prompt string, previous *roundToolSnapshot) (request responses.Request, functions []harness.Function, cleanup func(), err error) {
 	request = responses.NewTextRequest(config.model, config.instructions, prompt)
 	request.Stream = config.stream
 	var cleanups []func()
@@ -49,22 +54,14 @@ func (config runConfig) prepare(ctx context.Context, prompt string) (request res
 		}
 	}()
 
-	bindings := make(map[string]map[string]string)
-	for _, tool := range config.tools.Tools {
-		if tool.Kind == "mcp" && config.toolEnabled(tool) {
-			if bindings[tool.Server] == nil {
-				bindings[tool.Server] = make(map[string]string)
-			}
-			bindings[tool.Server][tool.Name] = tool.Tool
-		}
-	}
+	bindings := config.mcpBindings()
 	var workspace *os.Root
 	servers := make(map[string]map[string]harness.Function)
 	mcpContext := ctx
 	if config.manageTools {
 		// Leave time for management calls when a configured MCP server is unreachable.
 		var cancel context.CancelFunc
-		mcpContext, cancel = context.WithTimeout(ctx, 15*time.Second)
+		mcpContext, cancel = context.WithTimeout(ctx, mcpSetupTimeout)
 		defer cancel()
 	}
 	webSearch := false
@@ -87,17 +84,23 @@ func (config runConfig) prepare(ctx context.Context, prompt string) (request res
 			functions = append(functions, function)
 		case "mcp":
 			if _, attempted := servers[tool.Server]; !attempted {
-				tools, closeServer, err := config.openMCP(mcpContext, tool.Server, bindings[tool.Server])
-				servers[tool.Server] = tools
-				if err != nil {
-					if !config.manageTools {
+				server := config.tools.Servers[tool.Server]
+				servers[tool.Server] = nil
+				if !previous.wasUnavailable(tool.Server, server, bindings[tool.Server]) {
+					tools, closeServer, err := config.bindMCP(mcpContext, tool.Server, bindings[tool.Server], false)
+					if err != nil && (!config.manageTools || previous != nil) {
 						return request, nil, nil, fmt.Errorf("MCP server %q: %w", tool.Server, err)
 					}
+					if err == nil {
+						servers[tool.Server] = tools
+						cleanups = append(cleanups, closeServer)
+					}
+				}
+				if servers[tool.Server] == nil {
 					request.Instructions += fmt.Sprintf(" MCP server %q is registered but its tools could not be loaded for this run.", tool.Server)
 					continue
 				}
-				cleanups = append(cleanups, closeServer)
-				if config.tools.Servers[tool.Server].Preset == "playwright" {
+				if server.Preset == "playwright" {
 					request.Instructions += " " + browserInstructions
 				}
 			}
@@ -139,7 +142,7 @@ func (config runConfig) toolEnabled(tool toolDeclaration) bool {
 	}
 }
 
-func (config runConfig) openMCP(ctx context.Context, name string, bindings map[string]string) (map[string]harness.Function, func(), error) {
+func (config runConfig) connectMCP(ctx context.Context, name string) (harness.MCPBinder, func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
@@ -168,23 +171,27 @@ func (config runConfig) openMCP(ctx context.Context, name string, bindings map[s
 			},
 		}
 	}
-	functions, closeSession, err := harness.OpenMCP(ctx, name, transport, bindings)
+	bind, closeSession, err := harness.ConnectMCP(ctx, name, transport)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
 	}
-	return functions, func() {
+	return bind, func() {
 		closeSession()
 		cleanup()
 	}, nil
 }
 
 func (config runConfig) run(ctx context.Context, prompt string, emit func(harness.Event)) (harness.Result, error) {
+	if config.manageTools {
+		config.roundTools = &roundToolState{}
+		defer config.roundTools.close()
+	}
 	request, functions, closeTools, err := config.prepare(ctx, prompt)
 	if err != nil {
 		return harness.Result{}, err
 	}
-	defer closeTools()
+	defer func() { closeTools() }()
 
 	respond := func(ctx context.Context, request responses.Request, observe func(responses.StreamEvent)) (responses.Response, error) {
 		if request.Stream {
@@ -192,5 +199,33 @@ func (config runConfig) run(ctx context.Context, prompt string, emit func(harnes
 		}
 		return responses.Create(ctx, config.client, responses.Endpoint, config.apiKey, request)
 	}
-	return harness.Run(ctx, request, respond, functions, emit)
+	state := config.roundTools
+	if state == nil {
+		return harness.Run(ctx, request, respond, functions, emit)
+	}
+	refresh := func(ctx context.Context, request *responses.Request) ([]harness.Function, error) {
+		previous := snapshotTools(config, functions)
+		pending := state.pending
+		state.pending = nil
+		if pending == nil {
+			state.retain(previous)
+			return nil, nil
+		}
+		candidate := config
+		candidate.tools = pending.tools
+		previous.touched = pending.touched
+		next, nextFunctions, cleanup, err := candidate.prepareAfter(ctx, prompt, &previous)
+		if err != nil {
+			state.retain(previous)
+			return nil, err
+		}
+		next.Input = request.Input
+		*request = next
+		closeTools()
+		closeTools = cleanup
+		config, functions = candidate, nextFunctions
+		state.retain(snapshotTools(config, functions))
+		return nextFunctions, nil
+	}
+	return harness.RunWithToolRefresh(ctx, request, respond, functions, emit, refresh)
 }

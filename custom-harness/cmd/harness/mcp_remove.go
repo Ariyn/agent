@@ -21,6 +21,7 @@ type mcpRemoveResult struct {
 	Server        string   `json:"server"`
 	Tools         []string `json:"tools"`
 	EffectiveFrom string   `json:"effective_from"`
+	Activation    string   `json:"activation,omitempty"`
 }
 
 func (config runConfig) mcpRemoveFunction() harness.Function {
@@ -28,7 +29,7 @@ func (config runConfig) mcpRemoveFunction() harness.Function {
 		Definition: responses.FunctionTool{
 			Type:        "function",
 			Name:        mcpRemoveName,
-			Description: "Remove an MCP server and all its exposed tools from the tool manifest for future runs.",
+			Description: "Remove an MCP server and all its exposed tools from the manifest and queue the removal for the next model round.",
 			Parameters: json.RawMessage(`{
 				"type": "object",
 				"properties": {
@@ -77,6 +78,7 @@ func (config runConfig) removeMCP(ctx context.Context, server string) (mcpRemove
 		Status: "already_absent", Server: server, Tools: []string{}, EffectiveFrom: "next_run",
 	}
 	if _, exists := latest.Servers[server]; !exists {
+		result.EffectiveFrom, result.Activation = config.scheduleToolRefresh(latest, server)
 		return result, nil
 	}
 	delete(latest.Servers, server)
@@ -93,5 +95,6 @@ func (config runConfig) removeMCP(ctx context.Context, server string) (mcpRemove
 		return mcpRemoveResult{}, fmt.Errorf("save tools file: %w", err)
 	}
 	result.Status = "removed"
+	result.EffectiveFrom, result.Activation = config.scheduleToolRefresh(latest, server)
 	return result, nil
 }

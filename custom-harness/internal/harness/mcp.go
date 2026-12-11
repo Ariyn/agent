@@ -11,48 +11,57 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// OpenMCP binds publicly exposed function names to tools on one MCP session.
-func OpenMCP(ctx context.Context, server string, transport mcp.Transport, bindings map[string]string) (map[string]Function, func(), error) {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+type MCPBinder func(ctx context.Context, bindings map[string]string, refreshCatalog bool) (map[string]Function, error)
+
+func ConnectMCP(ctx context.Context, server string, transport mcp.Transport) (MCPBinder, func(), error) {
+	connectCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	client := mcp.NewClient(&mcp.Implementation{Name: "custom-harness", Version: "1"}, nil)
-	session, err := client.Connect(ctx, transport, nil)
+	session, err := client.Connect(connectCtx, transport, nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("connect: %w", err)
 	}
-	closeSession := func() { session.Close() }
 
-	available := make(map[string]*mcp.Tool)
-	for tool, err := range session.Tools(ctx, nil) {
-		if err != nil {
-			closeSession()
-			return nil, nil, fmt.Errorf("list tools: %w", err)
+	var catalog map[string]*mcp.Tool
+	bind := func(ctx context.Context, bindings map[string]string, refreshCatalog bool) (map[string]Function, error) {
+		refresh := refreshCatalog || catalog == nil
+		for _, remoteName := range bindings {
+			refresh = refresh || catalog[remoteName] == nil
 		}
-		available[tool.Name] = tool
+		if refresh {
+			listCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			defer cancel()
+			next := make(map[string]*mcp.Tool)
+			for tool, err := range session.Tools(listCtx, nil) {
+				if err != nil {
+					return nil, fmt.Errorf("list tools: %w", err)
+				}
+				next[tool.Name] = tool
+			}
+			catalog = next
+		}
+		functions := make(map[string]Function, len(bindings))
+		for name, remoteName := range bindings {
+			tool, ok := catalog[remoteName]
+			if !ok {
+				return nil, fmt.Errorf("tool %q for %q was not listed by the server", remoteName, name)
+			}
+			schema, err := json.Marshal(tool.InputSchema)
+			if err != nil {
+				return nil, fmt.Errorf("encode schema for %q: %w", remoteName, err)
+			}
+			functions[name] = Function{
+				Definition: responses.FunctionTool{Type: "function", Name: name, Description: tool.Description, Parameters: schema},
+				Server:     server,
+				MCP:        true,
+				Call: func(ctx context.Context, arguments string) (string, error) {
+					return callMCP(ctx, session, remoteName, arguments)
+				},
+			}
+		}
+		return functions, nil
 	}
-	functions := make(map[string]Function, len(bindings))
-	for name, remoteName := range bindings {
-		tool, ok := available[remoteName]
-		if !ok {
-			closeSession()
-			return nil, nil, fmt.Errorf("tool %q for %q was not listed by the server", remoteName, name)
-		}
-		schema, err := json.Marshal(tool.InputSchema)
-		if err != nil {
-			closeSession()
-			return nil, nil, fmt.Errorf("encode schema for %q: %w", remoteName, err)
-		}
-		functions[name] = Function{
-			Definition: responses.FunctionTool{
-				Type: "function", Name: name, Description: tool.Description, Parameters: schema,
-			},
-			Server: server,
-			Call: func(ctx context.Context, arguments string) (string, error) {
-				return callMCP(ctx, session, remoteName, arguments)
-			},
-		}
-	}
-	return functions, closeSession, nil
+	return bind, func() { session.Close() }, nil
 }
 
 func callMCP(ctx context.Context, session *mcp.ClientSession, name, arguments string) (string, error) {

@@ -65,7 +65,13 @@ func TestToolConfigRejectsInvalidBindings(t *testing.T) {
 
 func startEchoMCP(t *testing.T) string {
 	t.Helper()
-	server := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, nil)
+	httpServer := httptest.NewServer(echoMCPHandler(nil))
+	t.Cleanup(httpServer.Close)
+	return httpServer.URL
+}
+
+func echoMCPHandler(opts *mcp.ServerOptions) http.Handler {
+	server := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, opts)
 	server.AddTool(&mcp.Tool{
 		Name: "echo", Description: "Echo the text", InputSchema: json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}`),
 	}, func(_ context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -75,10 +81,7 @@ func startEchoMCP(t *testing.T) string {
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: input.Text}}}, nil
 	})
-	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
-	httpServer := httptest.NewServer(handler)
-	t.Cleanup(httpServer.Close)
-	return httpServer.URL
+	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
 }
 
 func TestDeclaredHTTPMCPToolRoundTrip(t *testing.T) {
