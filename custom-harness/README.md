@@ -114,6 +114,30 @@ PLAYWRIGHT_ORIGIN=http://127.0.0.1:8767 go -C custom-harness run ./cmd/harness \
 
 웹 검색을 켜면 모델 응답 한 건당 Responses 내장 도구 호출 상한은 기본 12회다. `-max-tool-calls`로 조정할 수 있고, `-max-tool-calls 0`은 API 기본 동작을 사용한다. JSONL의 `web_search.action`은 도구 호출 단위이고, `web_search.completed`는 검색어 단위다. [Responses API 요청 명세](https://developers.openai.com/api/reference/resources/responses/methods/create)
 
+## 도구 선언
+
+CLI와 HTTP 서비스는 같은 [기본 선언](cmd/harness/tools.default.json)을 사용한다. 실행자가 `-tools-file`을 지정하면 해당 JSON으로 도구 목록을 교체한다. `local`은 Go의 `handler`로 연결하고, `hosted`는 Responses 내장 도구를 요청에 추가한다. `mcp`는 선언의 `server`에서 원격 `tool`의 스키마를 조회해 모델에게 `name`으로 노출한다.
+
+```json
+{
+  "mcp_servers": {
+    "playwright": {"transport": "stdio", "preset": "playwright"},
+    "remote": {"transport": "streamable_http", "url": "https://tools.example.com/mcp"}
+  },
+  "tools": [
+    {"name": "read_file", "kind": "local", "handler": "read_file"},
+    {"name": "read_page", "kind": "mcp", "server": "playwright", "tool": "read_page"},
+    {"name": "lookup", "kind": "mcp", "server": "remote", "tool": "lookup"},
+    {"name": "web_search", "kind": "hosted", "type": "web_search"}
+  ]
+}
+```
+
+- `stdio`는 서버 프로세스의 표준 입력과 출력에 연결한다. Playwright 프리셋은 `PLAYWRIGHT_ORIGIN`과 `-playwright-mcp` 설정을 사용한다. 다른 STDIO 서버는 `preset` 대신 `command`와 선택적인 `args`를 지정한다. 자식 프로세스에는 `PATH`를 전달한다.
+- `streamable_http`는 `url`에 지정한 MCP 엔드포인트에 연결한다. 현재 설정은 별도 인증 헤더 없이 동작하는 엔드포인트를 지원한다. 두 전송 방식 모두 도구 목록 조회와 호출에는 같은 MCP 메서드를 사용한다. [MCP 전송 명세](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+
+`read_file`은 `-workspace`가 있어야 활성화된다. Playwright 프리셋은 `PLAYWRIGHT_ORIGIN`을 설정해야 활성화된다. `web_search`는 기존 웹 검색 모드와 호출 상한을 적용한다. `-dry-run`은 MCP 서버에서 도구 스키마를 조회한 뒤 Responses 요청을 출력한다.
+
 ## HTTP 서비스
 
 `AGENT_API_TOKEN`을 환경이나 `.env`에 설정하고, 기존 SDK 서비스를 비교 기준으로 실행할 수 있도록 별도 포트에 띄운다.

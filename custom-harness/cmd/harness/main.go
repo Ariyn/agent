@@ -38,6 +38,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	instructions := flags.String("instructions", defaultInstructions, "instructions sent with the prompt")
 	envFile := flags.String("env-file", "", "path to a dotenv file")
 	workspacePath := flags.String("workspace", "", "directory to expose to the read_file tool")
+	toolsFile := flags.String("tools-file", "", "path to a JSON tool manifest (defaults to the built-in manifest)")
 	playwrightScript := flags.String("playwright-mcp", "../src/playwright-mcp.ts", "path to the Playwright MCP script")
 	webSearch := flags.String("web-search", "", "web search mode: live, indexed, cached, or disabled")
 	maxToolCalls := flags.Int("max-tool-calls", 12, "hosted tool calls per model response with web search enabled (0 uses the API default)")
@@ -89,10 +90,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	default:
 		return errors.New("web search mode must be live, indexed, cached, or disabled")
 	}
+	tools, err := loadTools(*toolsFile)
+	if err != nil {
+		return err
+	}
 	config := runConfig{
 		model: selectedModel, instructions: *instructions, workspacePath: *workspacePath,
 		webSearchMode: mode, maxToolCalls: *maxToolCalls, playwrightOrigin: configValue(dotenv, "PLAYWRIGHT_ORIGIN"),
-		playwrightScript: *playwrightScript, stream: *stream || *listen != "",
+		playwrightScript: *playwrightScript, stream: *stream || *listen != "", tools: tools,
 	}
 	if *dryRun {
 		request, _, closeTools, err := config.prepare(ctx, *prompt)

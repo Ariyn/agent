@@ -1,0 +1,14 @@
+{
+  "mcp_servers": {
+    "playwright": {"transport": "stdio", "preset": "playwright"}
+  },
+  "tools": [
+    {"name": "read_file", "kind": "local", "handler": "read_file"},
+    {"name": "read_page", "kind": "mcp", "server": "playwright", "tool": "read_page"},
+    {"name": "browser_observe", "kind": "mcp", "server": "playwright", "tool": "browser_observe"},
+    {"name": "browser_click", "kind": "mcp", "server": "playwright", "tool": "browser_click"},
+    {"name": "browser_type", "kind": "mcp", "server": "playwright", "tool": "browser_type"},
+    {"name": "browser_scroll", "kind": "mcp", "server": "playwright", "tool": "browser_scroll"},
+    {"name": "web_search", "kind": "hosted", "type": "web_search"}
+  ]
+}

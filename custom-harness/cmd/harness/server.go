@@ -61,17 +61,30 @@ func agentResponse(run harness.Result, config runConfig) (httpapi.Result, error)
 			ReasoningOutputTokens: run.Usage.OutputTokensDetails.ReasoningTokens,
 		}
 	}
-	if config.webSearchMode != "disabled" {
+	var webSearch bool
+	mcpTools := make(map[string]bool)
+	for _, tool := range config.tools.Tools {
+		if !config.toolEnabled(tool) {
+			continue
+		}
+		switch tool.Kind {
+		case "hosted":
+			webSearch = true
+		case "mcp":
+			mcpTools[tool.Name] = true
+		}
+	}
+	if webSearch {
 		searches := make([]httpapi.WebSearch, 0, len(run.WebSearches))
 		for _, query := range run.WebSearches {
 			searches = append(searches, httpapi.WebSearch{Query: query})
 		}
 		response.WebSearches = &searches
 	}
-	if config.playwrightOrigin != "" {
+	if len(mcpTools) != 0 {
 		calls := make([]httpapi.ToolCall, 0, len(run.ToolCalls))
 		for _, call := range run.ToolCalls {
-			if call.Server == "playwright" {
+			if mcpTools[call.Name] {
 				calls = append(calls, httpapi.ToolCall{Server: call.Server, Tool: call.Name, Status: call.Status})
 			}
 		}
