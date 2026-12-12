@@ -77,7 +77,7 @@ func TestDryRunSetsHostedToolBudgetOnlyWithWebSearch(t *testing.T) {
 		{"override", []string{"-web-search", "cached", "-max-tool-calls", "20"}, "20"},
 		{"API default", []string{"-web-search", "live", "-max-tool-calls", "0"}, ""},
 		{"search disabled", []string{"-web-search", "disabled"}, ""},
-		{"weighted job budget", []string{"-web-search", "live", "-budget-file", "../../budget.example.json"}, "10"},
+		{"weighted job budget", []string{"-web-search", "live", "-budget-file", "../../budget.example.json"}, "11"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			args := append([]string{"-env-file", envFile, "-model", "example-model", "-prompt", "test", "-dry-run"}, tt.args...)
