@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"custom-harness/internal/budget"
 	"custom-harness/internal/responses"
 	"custom-harness/internal/telemetry"
 )
@@ -22,19 +23,20 @@ type Function struct {
 }
 
 type Event struct {
-	RunID      string   `json:"run_id"`
-	Seq        int      `json:"seq"`
-	Round      int      `json:"round,omitempty"`
-	Type       string   `json:"type"`
-	Status     string   `json:"status,omitempty"`
-	ResponseID string   `json:"response_id,omitempty"`
-	CallID     string   `json:"call_id,omitempty"`
-	Tool       string   `json:"tool,omitempty"`
-	Server     string   `json:"server,omitempty"`
-	Action     string   `json:"action,omitempty"`
-	Query      string   `json:"query,omitempty"`
-	Delta      string   `json:"delta,omitempty"`
-	ToolNames  []string `json:"tool_names,omitempty"`
+	RunID      string          `json:"run_id"`
+	Seq        int             `json:"seq"`
+	Round      int             `json:"round,omitempty"`
+	Type       string          `json:"type"`
+	Status     string          `json:"status,omitempty"`
+	ResponseID string          `json:"response_id,omitempty"`
+	CallID     string          `json:"call_id,omitempty"`
+	Tool       string          `json:"tool,omitempty"`
+	Server     string          `json:"server,omitempty"`
+	Action     string          `json:"action,omitempty"`
+	Query      string          `json:"query,omitempty"`
+	Delta      string          `json:"delta,omitempty"`
+	ToolNames  []string        `json:"tool_names,omitempty"`
+	Budget     *budget.Summary `json:"budget,omitempty"`
 }
 
 type ToolCall struct {
@@ -96,6 +98,9 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 	}
 	register(functions)
 	job := telemetry.FromContext(ctx)
+	ledger := budget.From(ctx)
+	workCtx, stopWork := ledger.Exploration(ctx)
+	defer stopWork()
 	var runID string
 	if job == nil {
 		runID = rand.Text()
@@ -114,19 +119,37 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 	}()
 
 	seenCalls := make(map[string]bool)
+	var finalize string
 	var roundPhase *telemetry.Phase
 	defer func() { roundPhase.End(err, nil) }()
 	for round := 1; ; round++ {
 		if err := ctx.Err(); err != nil {
 			return result, telemetry.At(err, "model", "model_error")
 		}
+		planned, webCalls, finalReason := planBudgetRequest(workCtx, request, registry, round, finalize)
+		activeCtx := workCtx
+		if finalReason != "" {
+			activeCtx = ctx
+		}
 		var roundCtx context.Context
-		roundCtx, roundPhase = telemetry.Begin(ctx, "harness.round", "", "", telemetry.Fields{"round": round})
+		roundCtx, roundPhase = telemetry.Begin(activeCtx, "harness.round", "", "", telemetry.Fields{"round": round})
+		if finalReason != "" {
+			ledger.StartFinal(roundCtx, finalReason)
+			record(Event{Round: round, Type: "budget.final_answer", Action: finalReason})
+		} else if err := budget.Spend(roundCtx, budget.ModelRequest); err != nil {
+			if ctx.Err() == nil && errors.Is(context.Cause(workCtx), budget.ErrTime) {
+				roundPhase.End(nil, nil)
+				roundPhase = nil
+				round--
+				continue
+			}
+			return result, telemetry.At(err, "model", "model_error")
+		}
 		result.FinalRound = round
 		start := Event{Round: round, Type: "model.started"}
 		var names []string
 		if refresh != nil || job.CapturesPayloads() {
-			names = ToolNames(request)
+			names = ToolNames(planned)
 		}
 		if refresh != nil {
 			start.ToolNames = names
@@ -135,8 +158,25 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 		job.ModelStarted()
 		modelCtx, modelPhase := telemetry.Begin(roundCtx, "model.request", "model", "model", telemetry.Fields{
 			"round": round, "model": request.Model, "tool_names": names, "input_items": len(request.Input),
-			"instructions": telemetry.Payload(request.Instructions),
+			"instructions": telemetry.Payload(planned.Instructions),
 		})
+		if ledger != nil {
+			ledger.ReserveWeb(modelCtx, webCalls)
+		}
+		var searchAttempts int
+		chargedSearches := make(map[string]bool)
+		countSearch := func(item responses.OutputItem) {
+			if ledger == nil || !settledSearch(item) {
+				return
+			}
+			if item.ID != "" {
+				if chargedSearches[item.ID] {
+					return
+				}
+				chargedSearches[item.ID] = true
+			}
+			searchAttempts++
+		}
 		foundSearchCalls := make(map[string]bool)
 		recordSearch := func(item responses.OutputItem) {
 			if item.Type != "web_search_call" || item.Action == nil {
@@ -158,7 +198,7 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 			job.SearchAction(modelCtx, item.Action.Type, telemetry.Fields{
 				"stage": "model", "round": round, "call_id": item.ID, "outcome": item.Status, "url": item.Action.URL, "sources": sources,
 			})
-			if item.Action.Type != "search" {
+			if item.Action.Type != "search" || !settledSearch(item) || item.Status == "failed" {
 				return
 			}
 			queries := item.Action.Queries
@@ -176,14 +216,15 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 		var firstText bool
 		var streamed strings.Builder
 		var streamedBytes int
-		response, err := respond(modelCtx, request, func(event responses.StreamEvent) {
+		var interruptedSources []string
+		response, err := respond(modelCtx, planned, func(event responses.StreamEvent) {
 			switch {
 			case event.Type == "response.output_text.delta":
 				if !firstText && event.Delta != "" {
 					job.FirstText(modelCtx, round)
 					firstText = true
 				}
-				if job.CapturesPayloads() {
+				if job.CapturesPayloads() || ledger != nil {
 					streamedBytes += len(event.Delta)
 					if remaining := telemetry.MaxPayloadBytes - streamed.Len(); remaining > 0 {
 						streamed.WriteString(event.Delta[:min(remaining, len(event.Delta))])
@@ -191,6 +232,20 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 				}
 				record(Event{Round: round, Type: "model.text.delta", Delta: event.Delta})
 			case event.Type == "response.output_item.done" && event.Item != nil:
+				if event.Item.ID != "" {
+					countSearch(*event.Item)
+				}
+				if ledger != nil && event.Item.Type == "web_search_call" && event.Item.Action != nil {
+					action := event.Item.Action
+					if action.URL != "" && len(interruptedSources) < 20 {
+						interruptedSources = append(interruptedSources, action.URL)
+					}
+					for _, source := range action.Sources {
+						if source.URL != "" && len(interruptedSources) < 20 {
+							interruptedSources = append(interruptedSources, source.URL)
+						}
+					}
+				}
 				recordSearch(*event.Item)
 			}
 		})
@@ -214,6 +269,7 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 		}
 		var citations []string
 		for _, item := range response.Output {
+			countSearch(item)
 			recordSearch(item)
 			for _, content := range item.Content {
 				for _, annotation := range content.Annotations {
@@ -222,6 +278,9 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 					}
 				}
 			}
+		}
+		if ledger != nil {
+			ledger.SettleWeb(modelCtx, searchAttempts, err == nil)
 		}
 		if job.CapturesPayloads() {
 			modelFields["citations"] = citations
@@ -235,6 +294,19 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 		}
 		modelErr = telemetry.At(modelErr, "model", "model_error")
 		modelPhase.End(modelErr, modelFields)
+		if err != nil && finalReason == "" && ctx.Err() == nil && errors.Is(context.Cause(workCtx), budget.ErrTime) {
+			record(Event{Round: round, Type: "model.finished", Status: "timeout", ResponseID: response.ID})
+			if streamed.Len() > 0 || len(interruptedSources) > 0 {
+				request.Input = append(request.Input, map[string]string{
+					"role": "assistant",
+					"content": "Unverified material from the interrupted exploration request. Treat it as prior draft and candidate source URLs.\n" +
+						streamed.String() + "\n" + strings.Join(interruptedSources, "\n"),
+				})
+			}
+			roundPhase.End(modelErr, nil)
+			roundPhase = nil
+			continue
+		}
 		if err != nil {
 			record(Event{Round: round, Type: "model.finished", Status: eventStatus(err)})
 			return result, modelErr
@@ -259,9 +331,18 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 			calls = append(calls, item)
 		}
 		if len(calls) == 0 {
+			if ledger != nil && finalReason == "" && response.Text() == "" {
+				finalize = "no_answer"
+				for _, item := range response.Output {
+					request.Input = append(request.Input, item.Raw)
+				}
+				roundPhase.End(nil, nil)
+				roundPhase = nil
+				continue
+			}
 			return result, nil
 		}
-		if len(registry) == 0 {
+		if len(registry) == 0 || finalReason != "" {
 			return result, telemetry.At(errors.New("model requested a function call with local tools disabled"), "model", "model_error")
 		}
 		if round == maxModelRequests {
@@ -276,12 +357,7 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 				return result, telemetry.At(err, "tool", "other")
 			}
 			function, found := registry[call.Name]
-			kind := "local"
-			if function.MCP {
-				kind = "mcp"
-			} else if function.Server == "internal" {
-				kind = "internal"
-			}
+			kind := toolKind(function)
 			toolCtx, toolPhase := telemetry.Begin(roundCtx, "tool.call", "tool", "tool", telemetry.Fields{
 				"round": round, "call_id": call.CallID, "tool_kind": kind, "tool": call.Name, "server": function.Server,
 				"arguments": telemetry.Payload(call.Arguments),
@@ -290,8 +366,14 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 			record(event)
 			output, toolErr := "", errors.New("unknown tool")
 			if found {
-				job.ToolStarted(kind)
-				output, toolErr = function.Call(toolCtx, call.Arguments)
+				toolErr = budget.Spend(toolCtx, toolAction(kind))
+				if toolErr == nil {
+					job.ToolStarted(kind)
+					output, toolErr = function.Call(toolCtx, call.Arguments)
+				}
+				if ctx.Err() == nil && errors.Is(context.Cause(workCtx), budget.ErrTime) && errors.Is(toolErr, context.DeadlineExceeded) {
+					toolErr = budget.ErrTime
+				}
 			}
 			event.Type, event.Status = "tool.finished", "completed"
 			if toolErr != nil {
@@ -319,7 +401,7 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 				Output: output,
 			})
 		}
-		if refresh != nil {
+		if refresh != nil && workCtx.Err() == nil {
 			next, err := refresh(roundCtx, &request)
 			if err != nil {
 				if ctx.Err() != nil {

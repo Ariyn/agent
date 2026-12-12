@@ -13,9 +13,9 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
 	"unicode"
 
+	"custom-harness/internal/budget"
 	"custom-harness/internal/harness"
 	"custom-harness/internal/telemetry"
 )
@@ -45,6 +45,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (err erro
 	playwrightScript := flags.String("playwright-mcp", "../src/playwright-mcp.ts", "path to the Playwright MCP script")
 	webSearch := flags.String("web-search", "", "web search mode: live, indexed, cached, or disabled")
 	maxToolCalls := flags.Int("max-tool-calls", 12, "hosted tool calls per model response with web search enabled (0 uses the API default)")
+	budgetFile := flags.String("budget-file", "", "path to a JSON job budget")
 	listen := flags.String("listen", "", "serve the HTTP API at this address instead of running a prompt")
 	stream := flags.Bool("stream", false, "stream model text to stdout")
 	events := flags.String("events", "", "append ordered run events to a JSONL file")
@@ -66,6 +67,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (err erro
 	}
 	if *maxToolCalls < 0 {
 		return errors.New("-max-tool-calls cannot be negative")
+	}
+	jobBudget, err := budget.Load(*budgetFile)
+	if err != nil {
+		return err
 	}
 	toolsPath := *toolsFile
 	if *manageTools {
@@ -111,6 +116,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (err erro
 		webSearchMode: mode, maxToolCalls: *maxToolCalls, playwrightOrigin: configValue(dotenv, "PLAYWRIGHT_ORIGIN"),
 		playwrightScript: *playwrightScript, stream: *stream || *listen != "",
 		toolsPath: toolsPath, manageTools: *manageTools,
+		budget: jobBudget,
 	}
 	if *dryRun || *listen != "" {
 		config.tools, err = loadTools(toolsPath)
@@ -119,11 +125,20 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (err erro
 		}
 	}
 	if *dryRun {
-		request, _, closeTools, err := config.prepare(ctx, *prompt)
+		ctx, cancel := context.WithTimeout(ctx, budget.JobTimeout)
+		defer cancel()
+		ctx, ledger := budget.Start(ctx, config.budget)
+		if err := budget.Spend(ctx, budget.Prepare); err != nil {
+			return err
+		}
+		request, functions, closeTools, err := config.prepareJob(ctx, *prompt)
 		if err != nil {
 			return err
 		}
 		defer closeTools()
+		workCtx, stopWork := ledger.Exploration(ctx)
+		defer stopWork()
+		request = harness.PreviewBudgetRequest(workCtx, request, functions)
 		payload, err := json.MarshalIndent(request, "", "  ")
 		if err != nil {
 			return fmt.Errorf("encode request: %w", err)
@@ -189,7 +204,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (err erro
 		return serve(ctx, *listen, token, config, emit, stderr, observer)
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, budget.JobTimeout)
 	defer cancel()
 	ctx, job := observer.StartJob(ctx, "cli", *prompt)
 	if observer != nil {

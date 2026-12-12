@@ -9,24 +9,17 @@ import (
 	"net/http"
 	"time"
 
+	"custom-harness/internal/budget"
 	"custom-harness/internal/harness"
 	"custom-harness/internal/httpapi"
 	"custom-harness/internal/telemetry"
 )
 
 func serve(ctx context.Context, addr, token string, config runConfig, emit func(harness.Event), log io.Writer, observer *telemetry.Provider) error {
-	handler, err := httpapi.NewObservedHandler(ctx, token, 120*time.Second, func(ctx context.Context, prompt string) (httpapi.Result, error) {
+	handler, err := httpapi.NewObservedHandler(ctx, token, budget.JobTimeout, func(ctx context.Context, prompt string) (httpapi.Result, error) {
 		requestConfig := config
 		if config.toolsPath != "" {
-			_, phase := telemetry.Begin(ctx, "harness.settings", "settings", "prepare", nil)
-			tools, err := loadTools(config.toolsPath)
-			err = telemetry.At(err, "prepare", "tool_setup_error")
-			phase.End(err, nil)
-			if err != nil {
-				fmt.Fprintln(log, "harness run:", err)
-				return httpapi.Result{}, err
-			}
-			requestConfig.tools = tools
+			requestConfig.tools = toolConfig{}
 		}
 		result, err := requestConfig.run(ctx, prompt, emit)
 		if err != nil {

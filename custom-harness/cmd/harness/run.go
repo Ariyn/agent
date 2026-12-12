@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
 	"time"
 
+	"custom-harness/internal/budget"
 	"custom-harness/internal/harness"
 	"custom-harness/internal/responses"
 	"custom-harness/internal/telemetry"
@@ -34,10 +37,26 @@ type runConfig struct {
 	toolsPath        string
 	manageTools      bool
 	roundTools       *roundToolState
+	budget           *budget.Config
 }
 
 func (config runConfig) prepare(ctx context.Context, prompt string) (responses.Request, []harness.Function, func(), error) {
 	return config.prepareAfter(ctx, prompt, nil)
+}
+
+func (config runConfig) prepareJob(ctx context.Context, prompt string) (responses.Request, []harness.Function, func(), error) {
+	workCtx, stopWork := budget.From(ctx).Exploration(ctx)
+	defer stopWork()
+	request, tools, cleanup, err := config.prepare(workCtx, prompt)
+	if ctx.Err() == nil && errors.Is(context.Cause(workCtx), budget.ErrTime) {
+		if cleanup != nil {
+			cleanup()
+		}
+		request := responses.NewTextRequest(config.model, config.instructions, prompt)
+		request.Stream = config.stream
+		return request, nil, func() {}, nil
+	}
+	return request, tools, cleanup, err
 }
 
 func (config runConfig) prepareAfter(ctx context.Context, prompt string, previous *roundToolSnapshot) (request responses.Request, functions []harness.Function, cleanup func(), err error) {
@@ -89,7 +108,8 @@ func (config runConfig) prepareAfter(ctx context.Context, prompt string, previou
 				servers[tool.Server] = nil
 				if !previous.wasUnavailable(tool.Server, server, bindings[tool.Server]) {
 					tools, closeServer, err := config.bindMCP(mcpContext, tool.Server, bindings[tool.Server], false)
-					if err != nil && (!config.manageTools || previous != nil || ctx.Err() != nil) {
+					skipForBudget := previous == nil && errors.Is(err, budget.ErrCredits)
+					if err != nil && !skipForBudget && (!config.manageTools || previous != nil || ctx.Err() != nil) {
 						return request, nil, nil, fmt.Errorf("MCP server %q: %w", tool.Server, err)
 					}
 					if err == nil {
@@ -186,7 +206,34 @@ func (config runConfig) connectMCP(ctx context.Context, name string) (binder har
 	}, nil
 }
 
-func (config runConfig) run(ctx context.Context, prompt string, emit func(harness.Event)) (result harness.Result, err error) {
+func (initial *runConfig) run(ctx context.Context, prompt string, emit func(harness.Event)) (result harness.Result, err error) {
+	config := *initial
+	ctx, ledger := budget.Start(ctx, config.budget)
+	if ledger != nil {
+		var id string
+		if job := telemetry.FromContext(ctx); job != nil {
+			id = job.ID
+		} else {
+			id = rand.Text()
+		}
+		sink := emit
+		seq := 0
+		emit = func(event harness.Event) {
+			seq++
+			event.RunID, event.Seq = id, seq
+			sink(event)
+		}
+		_, phase := telemetry.Begin(ctx, "harness.budget", "budget", "", nil)
+		defer func() {
+			summary := ledger.Summary()
+			emit(harness.Event{Type: "budget.finished", Budget: &summary})
+			phase.End(err, telemetry.Fields{
+				"limit": summary.Limit, "spent": summary.Spent, "remaining": summary.Remaining,
+				"final_answer_reason": summary.FinalAnswerReason, "web_calls_charged_unconfirmed": summary.WebCallsUnconfirmed,
+				"web_calls_over_limit": summary.WebCallsOverLimit,
+			})
+		}()
+	}
 	if config.manageTools {
 		config.roundTools = &roundToolState{}
 	}
@@ -210,6 +257,11 @@ func (config runConfig) run(ctx context.Context, prompt string, emit func(harnes
 		}
 	}()
 	prepareCtx, phase := telemetry.Begin(ctx, "harness.prepare", "prepare", "prepare", telemetry.Fields{"model": config.model})
+	if err := budget.Spend(prepareCtx, budget.Prepare); err != nil {
+		err = telemetry.At(err, "prepare", "tool_setup_error")
+		phase.End(err, nil)
+		return result, err
+	}
 	if config.tools.Tools == nil {
 		tools, err := loadTools(config.toolsPath)
 		if err != nil {
@@ -218,8 +270,9 @@ func (config runConfig) run(ctx context.Context, prompt string, emit func(harnes
 			return harness.Result{}, err
 		}
 		config.tools = tools
+		initial.tools = tools
 	}
-	request, functions, cleanup, err := config.prepare(prepareCtx, prompt)
+	request, functions, cleanup, err := config.prepareJob(prepareCtx, prompt)
 	err = telemetry.At(err, "prepare", "tool_setup_error")
 	phase.End(err, nil)
 	if err != nil {

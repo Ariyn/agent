@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"custom-harness/internal/budget"
 	"custom-harness/internal/responses"
 	"custom-harness/internal/telemetry"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -15,6 +16,9 @@ import (
 type MCPBinder func(ctx context.Context, bindings map[string]string, refreshCatalog bool) (map[string]Function, error)
 
 func ConnectMCP(ctx context.Context, server string, transport mcp.Transport) (MCPBinder, func(), error) {
+	if err := budget.Spend(ctx, budget.MCPConnect); err != nil {
+		return nil, nil, err
+	}
 	connectCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	client := mcp.NewClient(&mcp.Implementation{Name: "custom-harness", Version: "1"}, nil)
@@ -34,12 +38,24 @@ func ConnectMCP(ctx context.Context, server string, transport mcp.Transport) (MC
 			listCtx, cancel := context.WithTimeout(listCtx, 15*time.Second)
 			defer cancel()
 			next := make(map[string]*mcp.Tool)
-			for tool, err := range session.Tools(listCtx, nil) {
+			params := &mcp.ListToolsParams{}
+			for {
+				if err := budget.Spend(listCtx, budget.MCPListTools); err != nil {
+					phase.End(err, nil)
+					return nil, fmt.Errorf("list tools: %w", err)
+				}
+				page, err := session.ListTools(listCtx, params)
 				if err != nil {
 					phase.End(err, nil)
 					return nil, fmt.Errorf("list tools: %w", err)
 				}
-				next[tool.Name] = tool
+				for _, tool := range page.Tools {
+					next[tool.Name] = tool
+				}
+				if page.NextCursor == "" {
+					break
+				}
+				params.Cursor = page.NextCursor
 			}
 			catalog = next
 			phase.End(nil, telemetry.Fields{"tool_count": len(catalog)})

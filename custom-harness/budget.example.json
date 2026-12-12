@@ -1,0 +1,14 @@
+{
+  "credits": 56,
+  "final_answer_seconds": 40,
+  "weights": {
+    "prepare": 1,
+    "model_request": 12,
+    "local_tool": 1,
+    "internal_tool": 4,
+    "mcp_connect": 4,
+    "mcp_list_tools": 4,
+    "mcp_tool": 4,
+    "web_search": 3
+  }
+}

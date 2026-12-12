@@ -116,6 +116,23 @@ PLAYWRIGHT_ORIGIN=http://127.0.0.1:8767 go -C custom-harness run ./cmd/harness \
 
 웹 검색을 켜면 모델 응답 한 건당 Responses 내장 도구 호출 상한은 기본 12회다. `-max-tool-calls`로 조정할 수 있고, `-max-tool-calls 0`은 API 기본 동작을 사용한다. JSONL의 `web_search.action`은 도구 호출 단위이고, `web_search.completed`는 검색어 단위다. [Responses API 요청 명세](https://developers.openai.com/api/reference/resources/responses/methods/create)
 
+### 잡 예산
+
+`-budget-file`에 [JSON 설정 예시](budget.example.json)처럼 총점과 행동별 양의 정수 가중치를 지정한다. CLI와 HTTP 서버는 실행마다 새 잔액을 만들고, 전체 120초 및 모델 요청 최대 24회도 적용한다.
+
+```sh
+go -C custom-harness run ./cmd/harness -budget-file budget.example.json \
+  -stream -web-search live -events /tmp/harness-budget.jsonl \
+  -prompt '최신 네크론 배틀포스의 구성과 국내 판매처를 조사해줘.'
+```
+
+- 준비, 모델 요청, 로컬·내부 도구, MCP 연결, MCP 목록 조회 페이지, MCP 도구 호출을 같은 예산에서 뺀다. 실행 전에 확인하고, 이미 시작한 시도는 실패해도 청구한다. 도구 사용을 거절하면 해당 호출 결과로 사유를 전달한다.
+- 웹 검색은 호출 가능한 수만큼 미리 확보하고, 응답당 한도와 잔액으로 계산한 값 중 작은 값을 `max_tool_calls`로 보낸다. 검색과 페이지 열기, 페이지 내 찾기를 각각 1회로 센다. 정상 수신한 응답은 실행이 끝난 항목으로 정산하며, 응답 수신이 중단되면 확인할 수 없는 예약분까지 차감한다. 제공자가 허용치보다 많은 실행을 반환하면 초과 호출 수를 기록하고 탐색을 닫는다.
+- 최종 답변용 모델 요청 한 회분과 `final_answer_seconds`를 확보한다. 탐색 예산이 부족하거나 이 시간에 진입하면 도구를 닫고, 확보한 근거와 완료된 도구 결과를 바탕으로 답을 작성한다. 마지막 모델 요청 슬롯도 이 전환에 사용할 수 있다. 탐색 중 이미 최종 답변을 받으면 예약분은 잔액으로 남는다.
+- `-events`의 `budget.finished`에서 잡의 총점·사용량·잔액, 행동별 호출 수·차감액, 최종 답변 전환 사유를 확인한다. 샘플링된 잡의 OpenTelemetry 로그와 트레이스에는 행동별 차감과 전환도 남는다.
+
+`-budget-file`을 지정하지 않으면 기존 시간, 모델 요청 횟수, 응답당 도구 호출 제한을 사용한다.
+
 ## 도구 선언
 
 CLI와 HTTP 서비스는 같은 [기본 선언](cmd/harness/tools.default.json)을 사용한다. 실행자가 `-tools-file`을 지정하면 해당 JSON으로 도구 목록을 교체한다. `local`은 Go의 `handler`로 연결하고, `hosted`는 Responses 내장 도구를 요청에 추가한다. `mcp`는 선언의 `server`에서 원격 `tool`의 스키마를 조회해 모델에게 `name`으로 노출한다.

@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"custom-harness/internal/budget"
 	"custom-harness/internal/harness"
 	"custom-harness/internal/responses"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -134,6 +135,52 @@ func TestManagedRunKeepsActiveToolsWhenRefreshFails(t *testing.T) {
 	stored, err := loadTools(config.toolsPath)
 	if err != nil || stored.Servers["inventory"].URL != inventory.url {
 		t.Fatalf("refresh failure lost the saved registration: %v", err)
+	}
+}
+
+func TestBudgetChargesMCPAndResetsForEachJob(t *testing.T) {
+	echo := startCountedMCP(t)
+	config := managedEchoConfig(t, echo.url)
+	config.webSearchMode = "disabled"
+	settings, err := budget.Load("../../budget.example.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.Credits = 37
+	config.budget = settings
+	for range 2 {
+		config.client = scriptedModel(t,
+			func(req modelRequest) []map[string]any {
+				return modelCalls(t, "keep_echo", "echo", map[string]string{"text": "budgeted-evidence"})
+			},
+			func(req modelRequest) []map[string]any {
+				if len(req.Tools) != 0 {
+					t.Fatalf("final request exposed tools: %v", req.Tools)
+				}
+				req.checkOutput(t, "echo", "budgeted-evidence")
+				return modelAnswer("complete")
+			},
+		)
+		var summary *budget.Summary
+		result, err := config.run(t.Context(), "test", func(event harness.Event) {
+			if event.Budget != nil {
+				summary = event.Budget
+			}
+		})
+		if err != nil || result.Response.Text() != "complete" {
+			t.Fatalf("unexpected result: %q, %v", result.Response.Text(), err)
+		}
+		if summary == nil || summary.Spent != 37 || summary.FinalAnswerReason != "credits" {
+			t.Fatalf("unexpected budget: %+v", summary)
+		}
+		for _, action := range []string{budget.MCPConnect, budget.MCPListTools, budget.MCPTool} {
+			if summary.Actions[action] != (budget.Usage{Count: 1, Credits: 4}) {
+				t.Fatalf("%s budget = %+v", action, summary.Actions[action])
+			}
+		}
+	}
+	if echo.started.Load() != 2 || echo.closed.Load() != 2 {
+		t.Fatalf("sessions started %d, closed %d", echo.started.Load(), echo.closed.Load())
 	}
 }
 
