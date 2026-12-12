@@ -1,0 +1,33 @@
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 127.0.0.1:4318
+
+processors:
+  batch: {}
+
+exporters:
+  otlp_http/victoriametrics:
+    metrics_endpoint: ${env:VICTORIAMETRICS_OTLP_ENDPOINT}
+  otlp_http/victorialogs:
+    logs_endpoint: ${env:VICTORIALOGS_OTLP_ENDPOINT}
+    headers:
+      VL-Stream-Fields: service.name,deployment.environment.name
+  otlp_http/jaeger:
+    traces_endpoint: ${env:JAEGER_OTLP_ENDPOINT}
+
+service:
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlp_http/victoriametrics]
+    logs:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlp_http/victorialogs]
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlp_http/jaeger]

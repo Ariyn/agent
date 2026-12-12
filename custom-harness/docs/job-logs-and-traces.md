@@ -45,7 +45,7 @@
 }
 ```
 
-모델 입력·최종 출력, 도구 인자·결과와 오류 메시지는 내보내기 전에 마스킹한다. 인증 헤더, 키, 토큰, 암호화된 추론 데이터는 기록 대상에서 제외한다. 본문이 크면 제한 크기까지 남기고 `payload_truncated`와 원래 바이트 수를 기록한다. 모델 응답은 첫 텍스트 시점과 모은 텍스트로 남기고, 중간에 끊긴 스트림은 그 시점까지 받은 본문과 종료 상태를 기록한다.
+모델 입력·최종 출력, 도구 인자·결과와 오류 메시지는 내보내기 전에 마스킹한다. 인증 헤더, 키, 토큰, 암호화된 추론 데이터는 기록 대상에서 제외한다. 본문 필드당 16 KiB까지 남기고, 자른 경우 `payload_truncated`와 원래 바이트 수를 기록한다. 모델 응답은 첫 텍스트 시점과 모은 텍스트로 남기고, 중간에 끊긴 스트림은 그 시점까지 수집한 본문과 종료 상태를 기록한다.
 
 `VL-Stream-Fields`는 `service.name`과 `deployment.environment.name`으로 지정한다. `job_id`, `trace_id`, `span_id`, `call_id`는 일반 검색 필드에 둔다. [VictoriaLogs 스트림 필드](https://docs.victoriametrics.com/victorialogs/keyconcepts/) · [VictoriaLogs OTLP 설정](https://docs.victoriametrics.com/victorialogs/data-ingestion/opentelemetry/)
 

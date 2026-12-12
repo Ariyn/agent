@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"custom-harness/internal/harness"
+	"custom-harness/internal/telemetry"
 )
 
 const defaultInstructions = "You are an engineering assistant. Respond in the user's language and state any assumptions that affect your answer."
@@ -31,7 +32,7 @@ func main() {
 	}
 }
 
-func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) (err error) {
 	flags := flag.NewFlagSet("harness", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	prompt := flags.String("prompt", "", "user prompt (required)")
@@ -47,6 +48,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	listen := flags.String("listen", "", "serve the HTTP API at this address instead of running a prompt")
 	stream := flags.Bool("stream", false, "stream model text to stdout")
 	events := flags.String("events", "", "append ordered run events to a JSONL file")
+	otlpEndpoint := flags.String("otlp-endpoint", "", "OTLP/HTTP collector base URL (or OTEL_EXPORTER_OTLP_ENDPOINT)")
+	samplePercent := flags.String("telemetry-sample-percent", "", "percent of jobs exported as logs and traces (default 10)")
 	dryRun := flags.Bool("dry-run", false, "print the first request JSON without calling the API")
 	rawJSON := flags.Bool("json", false, "print the final API response as JSON")
 	if err := flags.Parse(args); err != nil {
@@ -103,15 +106,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	default:
 		return errors.New("web search mode must be live, indexed, cached, or disabled")
 	}
-	tools, err := loadTools(toolsPath)
-	if err != nil {
-		return err
-	}
 	config := runConfig{
 		model: selectedModel, instructions: *instructions, workspacePath: *workspacePath,
 		webSearchMode: mode, maxToolCalls: *maxToolCalls, playwrightOrigin: configValue(dotenv, "PLAYWRIGHT_ORIGIN"),
-		playwrightScript: *playwrightScript, stream: *stream || *listen != "", tools: tools,
+		playwrightScript: *playwrightScript, stream: *stream || *listen != "",
 		toolsPath: toolsPath, manageTools: *manageTools,
+	}
+	if *dryRun || *listen != "" {
+		config.tools, err = loadTools(toolsPath)
+		if err != nil {
+			return err
+		}
 	}
 	if *dryRun {
 		request, _, closeTools, err := config.prepare(ctx, *prompt)
@@ -157,12 +162,41 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			}
 		}
 	}
+	if *otlpEndpoint == "" {
+		*otlpEndpoint = configValue(dotenv, "OTEL_EXPORTER_OTLP_ENDPOINT")
+	}
+	if *samplePercent == "" {
+		*samplePercent = configValue(dotenv, "HARNESS_TELEMETRY_SAMPLE_PERCENT")
+		if *samplePercent == "" {
+			*samplePercent = "10"
+		}
+	}
+	environment := configValue(dotenv, "HARNESS_TELEMETRY_ENVIRONMENT")
+	if environment == "" {
+		environment = "local"
+	}
+	token := configValue(dotenv, "AGENT_API_TOKEN")
+	observer, err := telemetry.New(ctx, *otlpEndpoint, environment, *samplePercent, config.apiKey, token)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := observer.Close(); err != nil {
+			fmt.Fprintln(stderr, "flush telemetry:", err)
+		}
+	}()
 	if *listen != "" {
-		return serve(ctx, *listen, configValue(dotenv, "AGENT_API_TOKEN"), config, emit, stderr)
+		return serve(ctx, *listen, token, config, emit, stderr, observer)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
+	ctx, job := observer.StartJob(ctx, "cli", *prompt)
+	if observer != nil {
+		fmt.Fprintf(stderr, "job_id=%s\n", job.ID)
+	}
+	var answer string
+	defer func() { job.Finish(err, answer) }()
 	lastTextRound := 0
 	result, err := config.run(ctx, *prompt, func(event harness.Event) {
 		emit(event)
@@ -178,6 +212,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		}
 	})
 	response := result.Response
+	answer = response.Text()
 	if *rawJSON && len(response.Raw) != 0 {
 		if _, err := fmt.Fprintln(stdout, string(response.Raw)); err != nil {
 			return err
@@ -191,9 +226,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			return err
 		}
 	}
-	answer := response.Text()
 	if answer == "" {
-		return errors.New("response has no text; use -json to inspect its output items")
+		return telemetry.At(errors.New("response has no text; use -json to inspect its output items"), "model", "model_error")
 	}
 	_, err = fmt.Fprintln(stdout, answer)
 	return err

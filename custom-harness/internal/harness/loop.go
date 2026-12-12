@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"custom-harness/internal/responses"
+	"custom-harness/internal/telemetry"
 )
 
 const maxModelRequests = 24
@@ -63,6 +64,19 @@ func ConfigureFunctions(request *responses.Request, functions []Function) {
 	}
 }
 
+func ToolNames(request responses.Request) []string {
+	var names []string
+	for _, tool := range request.Tools {
+		switch definition := tool.(type) {
+		case responses.FunctionTool:
+			names = append(names, definition.Name)
+		case responses.WebSearchTool:
+			names = append(names, definition.Type)
+		}
+	}
+	return names
+}
+
 func Run(ctx context.Context, request responses.Request, respond Respond, functions []Function, emit func(Event)) (Result, error) {
 	return RunWithToolRefresh(ctx, request, respond, functions, emit, nil)
 }
@@ -81,7 +95,13 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 		}
 	}
 	register(functions)
-	runID := rand.Text()
+	job := telemetry.FromContext(ctx)
+	var runID string
+	if job == nil {
+		runID = rand.Text()
+	} else {
+		runID = job.ID
+	}
 	seq := 0
 	record := func(event Event) {
 		seq++
@@ -94,23 +114,29 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 	}()
 
 	seenCalls := make(map[string]bool)
+	var roundPhase *telemetry.Phase
+	defer func() { roundPhase.End(err, nil) }()
 	for round := 1; ; round++ {
 		if err := ctx.Err(); err != nil {
-			return result, err
+			return result, telemetry.At(err, "model", "model_error")
 		}
+		var roundCtx context.Context
+		roundCtx, roundPhase = telemetry.Begin(ctx, "harness.round", "", "", telemetry.Fields{"round": round})
 		result.FinalRound = round
 		start := Event{Round: round, Type: "model.started"}
+		var names []string
+		if refresh != nil || job.CapturesPayloads() {
+			names = ToolNames(request)
+		}
 		if refresh != nil {
-			for _, tool := range request.Tools {
-				switch def := tool.(type) {
-				case responses.FunctionTool:
-					start.ToolNames = append(start.ToolNames, def.Name)
-				case responses.WebSearchTool:
-					start.ToolNames = append(start.ToolNames, def.Type)
-				}
-			}
+			start.ToolNames = names
 		}
 		record(start)
+		job.ModelStarted()
+		modelCtx, modelPhase := telemetry.Begin(roundCtx, "model.request", "model", "model", telemetry.Fields{
+			"round": round, "model": request.Model, "tool_names": names, "input_items": len(request.Input),
+			"instructions": telemetry.Payload(request.Instructions),
+		})
 		foundSearchCalls := make(map[string]bool)
 		recordSearch := func(item responses.OutputItem) {
 			if item.Type != "web_search_call" || item.Action == nil {
@@ -123,6 +149,15 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 				foundSearchCalls[item.ID] = true
 			}
 			record(Event{Round: round, Type: "web_search.action", Status: item.Status, CallID: item.ID, Action: item.Action.Type})
+			var sources []string
+			for _, source := range item.Action.Sources {
+				if source.URL != "" {
+					sources = append(sources, source.URL)
+				}
+			}
+			job.SearchAction(modelCtx, item.Action.Type, telemetry.Fields{
+				"stage": "model", "round": round, "call_id": item.ID, "outcome": item.Status, "url": item.Action.URL, "sources": sources,
+			})
 			if item.Action.Type != "search" {
 				return
 			}
@@ -134,22 +169,37 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 				if query != "" {
 					result.WebSearches = append(result.WebSearches, query)
 					record(Event{Round: round, Type: "web_search.completed", Status: "completed", Query: query})
+					job.SearchQuery(modelCtx, telemetry.Fields{"stage": "model", "round": round, "call_id": item.ID, "query": telemetry.Payload(query)})
 				}
 			}
 		}
-		response, err := respond(ctx, request, func(event responses.StreamEvent) {
+		var firstText bool
+		var streamed strings.Builder
+		var streamedBytes int
+		response, err := respond(modelCtx, request, func(event responses.StreamEvent) {
 			switch {
 			case event.Type == "response.output_text.delta":
+				if !firstText && event.Delta != "" {
+					job.FirstText(modelCtx, round)
+					firstText = true
+				}
+				if job.CapturesPayloads() {
+					streamedBytes += len(event.Delta)
+					if remaining := telemetry.MaxPayloadBytes - streamed.Len(); remaining > 0 {
+						streamed.WriteString(event.Delta[:min(remaining, len(event.Delta))])
+					}
+				}
 				record(Event{Round: round, Type: "model.text.delta", Delta: event.Delta})
 			case event.Type == "response.output_item.done" && event.Item != nil:
 				recordSearch(*event.Item)
 			}
 		})
 		result.Response = response
-		if err != nil {
-			record(Event{Round: round, Type: "model.finished", Status: eventStatus(err)})
-			return result, err
+		modelErr := err
+		if modelErr == nil {
+			modelErr = response.CompletionError()
 		}
+		modelFields := telemetry.Fields{"request_id": response.RequestID, "response_id": response.ID, "response_status": response.Status}
 		if response.Usage != nil {
 			result.HasUsage = true
 			result.Usage.InputTokens += response.Usage.InputTokens
@@ -157,13 +207,41 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 			result.Usage.InputTokensDetails.CachedTokens += response.Usage.InputTokensDetails.CachedTokens
 			result.Usage.InputTokensDetails.CacheWriteTokens += response.Usage.InputTokensDetails.CacheWriteTokens
 			result.Usage.OutputTokensDetails.ReasoningTokens += response.Usage.OutputTokensDetails.ReasoningTokens
+			job.Usage(modelCtx, response.Usage.InputTokens, response.Usage.OutputTokens, response.Usage.InputTokensDetails.CachedTokens)
+			modelFields["input_tokens"] = response.Usage.InputTokens
+			modelFields["output_tokens"] = response.Usage.OutputTokens
+			modelFields["cached_input_tokens"] = response.Usage.InputTokensDetails.CachedTokens
 		}
+		var citations []string
 		for _, item := range response.Output {
 			recordSearch(item)
+			for _, content := range item.Content {
+				for _, annotation := range content.Annotations {
+					if annotation.URL != "" {
+						citations = append(citations, annotation.URL)
+					}
+				}
+			}
+		}
+		if job.CapturesPayloads() {
+			modelFields["citations"] = citations
+			if output := response.Text(); output != "" {
+				modelFields["output"] = telemetry.Payload(output)
+			} else if streamedBytes != 0 {
+				modelFields["output"] = telemetry.Payload(streamed.String())
+				modelFields["output_bytes"] = streamedBytes
+				modelFields["payload_truncated"] = streamedBytes > streamed.Len()
+			}
+		}
+		modelErr = telemetry.At(modelErr, "model", "model_error")
+		modelPhase.End(modelErr, modelFields)
+		if err != nil {
+			record(Event{Round: round, Type: "model.finished", Status: eventStatus(err)})
+			return result, modelErr
 		}
 		record(Event{Round: round, Type: "model.finished", Status: response.Status, ResponseID: response.ID})
-		if err := response.CompletionError(); err != nil {
-			return result, err
+		if modelErr != nil {
+			return result, modelErr
 		}
 
 		var calls []responses.OutputItem
@@ -172,10 +250,10 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 				continue
 			}
 			if strings.TrimSpace(item.CallID) == "" || (item.Status != "" && item.Status != "completed") {
-				return result, errors.New("model returned an incomplete function call")
+				return result, telemetry.At(errors.New("model returned an incomplete function call"), "model", "model_error")
 			}
 			if seenCalls[item.CallID] {
-				return result, fmt.Errorf("model repeated function call ID %q", item.CallID)
+				return result, telemetry.At(fmt.Errorf("model repeated function call ID %q", item.CallID), "model", "model_error")
 			}
 			seenCalls[item.CallID] = true
 			calls = append(calls, item)
@@ -184,10 +262,10 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 			return result, nil
 		}
 		if len(registry) == 0 {
-			return result, errors.New("model requested a function call with local tools disabled")
+			return result, telemetry.At(errors.New("model requested a function call with local tools disabled"), "model", "model_error")
 		}
 		if round == maxModelRequests {
-			return result, fmt.Errorf("model request limit reached (%d)", maxModelRequests)
+			return result, telemetry.At(fmt.Errorf("model request limit reached (%d)", maxModelRequests), "model", "model_round_limit")
 		}
 
 		for _, item := range response.Output {
@@ -195,20 +273,32 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 		}
 		for _, call := range calls {
 			if err := ctx.Err(); err != nil {
-				return result, err
+				return result, telemetry.At(err, "tool", "other")
 			}
 			function, found := registry[call.Name]
+			kind := "local"
+			if function.MCP {
+				kind = "mcp"
+			} else if function.Server == "internal" {
+				kind = "internal"
+			}
+			toolCtx, toolPhase := telemetry.Begin(roundCtx, "tool.call", "tool", "tool", telemetry.Fields{
+				"round": round, "call_id": call.CallID, "tool_kind": kind, "tool": call.Name, "server": function.Server,
+				"arguments": telemetry.Payload(call.Arguments),
+			})
 			event := Event{Round: round, Type: "tool.started", Tool: call.Name, CallID: call.CallID, Server: function.Server}
 			record(event)
 			output, toolErr := "", errors.New("unknown tool")
 			if found {
-				output, toolErr = function.Call(ctx, call.Arguments)
+				job.ToolStarted(kind)
+				output, toolErr = function.Call(toolCtx, call.Arguments)
 			}
 			event.Type, event.Status = "tool.finished", "completed"
 			if toolErr != nil {
 				event.Status = "failed"
 				message, err := json.Marshal(map[string]string{"error": toolErr.Error()})
 				if err != nil {
+					toolPhase.End(telemetry.At(err, "tool", "other"), nil)
 					return result, err
 				}
 				output = string(message)
@@ -216,8 +306,11 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 			if err := ctx.Err(); err != nil {
 				event.Status = eventStatus(err)
 				record(event)
+				err = telemetry.At(err, "tool", "other")
+				toolPhase.End(err, telemetry.Fields{"output": telemetry.Payload(output)})
 				return result, err
 			}
+			toolPhase.End(telemetry.At(toolErr, "tool", "other"), telemetry.Fields{"output": telemetry.Payload(output)})
 			record(event)
 			result.ToolCalls = append(result.ToolCalls, ToolCall{Server: function.Server, Name: call.Name, Status: event.Status, MCP: function.MCP})
 			request.Input = append(request.Input, responses.FunctionCallOutput{
@@ -227,10 +320,10 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 			})
 		}
 		if refresh != nil {
-			next, err := refresh(ctx, &request)
+			next, err := refresh(roundCtx, &request)
 			if err != nil {
 				if ctx.Err() != nil {
-					return result, ctx.Err()
+					return result, telemetry.At(ctx.Err(), "refresh", "other")
 				}
 				record(Event{Round: round, Type: "tools.refresh_failed", Status: "failed"})
 				notice := " The saved MCP settings could not be activated in this run. Use the currently listed tools."
@@ -242,6 +335,8 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 				record(Event{Round: round, Type: "tools.refreshed", Status: "completed"})
 			}
 		}
+		roundPhase.End(nil, nil)
+		roundPhase = nil
 	}
 }
 

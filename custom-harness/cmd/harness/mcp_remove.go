@@ -78,7 +78,7 @@ func (config runConfig) removeMCP(ctx context.Context, server string) (mcpRemove
 		Status: "already_absent", Server: server, Tools: []string{}, EffectiveFrom: "next_run",
 	}
 	if _, exists := latest.Servers[server]; !exists {
-		result.EffectiveFrom, result.Activation = config.scheduleToolRefresh(latest, server)
+		result.EffectiveFrom, result.Activation = config.scheduleToolRefresh(ctx, latest, server)
 		return result, nil
 	}
 	delete(latest.Servers, server)
@@ -95,6 +95,6 @@ func (config runConfig) removeMCP(ctx context.Context, server string) (mcpRemove
 		return mcpRemoveResult{}, fmt.Errorf("save tools file: %w", err)
 	}
 	result.Status = "removed"
-	result.EffectiveFrom, result.Activation = config.scheduleToolRefresh(latest, server)
+	result.EffectiveFrom, result.Activation = config.scheduleToolRefresh(ctx, latest, server)
 	return result, nil
 }

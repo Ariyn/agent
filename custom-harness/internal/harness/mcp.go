@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"custom-harness/internal/responses"
+	"custom-harness/internal/telemetry"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -29,16 +30,19 @@ func ConnectMCP(ctx context.Context, server string, transport mcp.Transport) (MC
 			refresh = refresh || catalog[remoteName] == nil
 		}
 		if refresh {
-			listCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			listCtx, phase := telemetry.Begin(ctx, "mcp.list_tools", "mcp.list_tools", "", telemetry.Fields{"server": server, "stage": "mcp_prepare"})
+			listCtx, cancel := context.WithTimeout(listCtx, 15*time.Second)
 			defer cancel()
 			next := make(map[string]*mcp.Tool)
 			for tool, err := range session.Tools(listCtx, nil) {
 				if err != nil {
+					phase.End(err, nil)
 					return nil, fmt.Errorf("list tools: %w", err)
 				}
 				next[tool.Name] = tool
 			}
 			catalog = next
+			phase.End(nil, telemetry.Fields{"tool_count": len(catalog)})
 		}
 		functions := make(map[string]Function, len(bindings))
 		for name, remoteName := range bindings {

@@ -10,6 +10,7 @@ import (
 
 	"custom-harness/internal/harness"
 	"custom-harness/internal/responses"
+	"custom-harness/internal/telemetry"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -88,7 +89,7 @@ func (config runConfig) prepareAfter(ctx context.Context, prompt string, previou
 				servers[tool.Server] = nil
 				if !previous.wasUnavailable(tool.Server, server, bindings[tool.Server]) {
 					tools, closeServer, err := config.bindMCP(mcpContext, tool.Server, bindings[tool.Server], false)
-					if err != nil && (!config.manageTools || previous != nil) {
+					if err != nil && (!config.manageTools || previous != nil || ctx.Err() != nil) {
 						return request, nil, nil, fmt.Errorf("MCP server %q: %w", tool.Server, err)
 					}
 					if err == nil {
@@ -142,11 +143,13 @@ func (config runConfig) toolEnabled(tool toolDeclaration) bool {
 	}
 }
 
-func (config runConfig) connectMCP(ctx context.Context, name string) (harness.MCPBinder, func(), error) {
+func (config runConfig) connectMCP(ctx context.Context, name string) (binder harness.MCPBinder, close func(), err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
 	server := config.tools.Servers[name]
+	ctx, phase := telemetry.Begin(ctx, "mcp.connect", "mcp.connect", "", telemetry.Fields{"server": name, "transport": server.Transport, "stage": "mcp_prepare"})
+	defer func() { phase.End(err, nil) }()
 	var transport mcp.Transport
 	cleanup := func() {}
 	switch server.Transport {
@@ -167,6 +170,7 @@ func (config runConfig) connectMCP(ctx context.Context, name string) (harness.MC
 			Endpoint: server.URL, DisableStandaloneSSE: true,
 			HTTPClient: &http.Client{
 				Timeout:       30 * time.Second,
+				Transport:     telemetry.TraceTransport{RoundTripper: http.DefaultTransport},
 				CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
 			},
 		}
@@ -182,16 +186,46 @@ func (config runConfig) connectMCP(ctx context.Context, name string) (harness.MC
 	}, nil
 }
 
-func (config runConfig) run(ctx context.Context, prompt string, emit func(harness.Event)) (harness.Result, error) {
+func (config runConfig) run(ctx context.Context, prompt string, emit func(harness.Event)) (result harness.Result, err error) {
 	if config.manageTools {
 		config.roundTools = &roundToolState{}
-		defer config.roundTools.close()
 	}
-	request, functions, closeTools, err := config.prepare(ctx, prompt)
+	var closeTools func()
+	defer func() {
+		before := ctx.Err()
+		_, phase := telemetry.Begin(ctx, "harness.cleanup", "cleanup", "cleanup", nil)
+		if closeTools != nil {
+			closeTools()
+		}
+		if config.roundTools != nil {
+			config.roundTools.close()
+		}
+		var cleanupErr error
+		if before == nil {
+			cleanupErr = telemetry.At(ctx.Err(), "cleanup", "other")
+		}
+		phase.End(cleanupErr, nil)
+		if err == nil {
+			err = cleanupErr
+		}
+	}()
+	prepareCtx, phase := telemetry.Begin(ctx, "harness.prepare", "prepare", "prepare", telemetry.Fields{"model": config.model})
+	if config.tools.Tools == nil {
+		tools, err := loadTools(config.toolsPath)
+		if err != nil {
+			err = telemetry.At(err, "prepare", "tool_setup_error")
+			phase.End(err, nil)
+			return harness.Result{}, err
+		}
+		config.tools = tools
+	}
+	request, functions, cleanup, err := config.prepare(prepareCtx, prompt)
+	err = telemetry.At(err, "prepare", "tool_setup_error")
+	phase.End(err, nil)
 	if err != nil {
 		return harness.Result{}, err
 	}
-	defer func() { closeTools() }()
+	closeTools = cleanup
 
 	respond := func(ctx context.Context, request responses.Request, observe func(responses.StreamEvent)) (responses.Response, error) {
 		if request.Stream {
@@ -211,12 +245,17 @@ func (config runConfig) run(ctx context.Context, prompt string, emit func(harnes
 			state.retain(previous)
 			return nil, nil
 		}
+		ctx, phase := telemetry.Begin(ctx, "tools.refresh", "tools.refresh", "refresh", telemetry.Fields{
+			"call_ids": pending.callIDs, "active_tools_before": harness.ToolNames(*request),
+		})
 		candidate := config
 		candidate.tools = pending.tools
 		previous.touched = pending.touched
 		next, nextFunctions, cleanup, err := candidate.prepareAfter(ctx, prompt, &previous)
 		if err != nil {
 			state.retain(previous)
+			phase.EndAs("tools.refresh_failed", err, telemetry.Fields{"active_tools_after": harness.ToolNames(*request)})
+			telemetry.FromContext(ctx).MCPOperation(ctx, "refresh", err)
 			return nil, err
 		}
 		next.Input = request.Input
@@ -225,6 +264,8 @@ func (config runConfig) run(ctx context.Context, prompt string, emit func(harnes
 		closeTools = cleanup
 		config, functions = candidate, nextFunctions
 		state.retain(snapshotTools(config, functions))
+		phase.EndAs("tools.refreshed", nil, telemetry.Fields{"active_tools_after": harness.ToolNames(next)})
+		telemetry.FromContext(ctx).MCPOperation(ctx, "refresh", nil)
 		return nextFunctions, nil
 	}
 	return harness.RunWithToolRefresh(ctx, request, respond, functions, emit, refresh)

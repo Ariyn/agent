@@ -11,13 +11,17 @@ import (
 
 	"custom-harness/internal/harness"
 	"custom-harness/internal/httpapi"
+	"custom-harness/internal/telemetry"
 )
 
-func serve(ctx context.Context, addr, token string, config runConfig, emit func(harness.Event), log io.Writer) error {
-	handler, err := httpapi.NewHandler(ctx, token, 120*time.Second, func(ctx context.Context, prompt string) (httpapi.Result, error) {
+func serve(ctx context.Context, addr, token string, config runConfig, emit func(harness.Event), log io.Writer, observer *telemetry.Provider) error {
+	handler, err := httpapi.NewObservedHandler(ctx, token, 120*time.Second, func(ctx context.Context, prompt string) (httpapi.Result, error) {
 		requestConfig := config
 		if config.toolsPath != "" {
+			_, phase := telemetry.Begin(ctx, "harness.settings", "settings", "prepare", nil)
 			tools, err := loadTools(config.toolsPath)
+			err = telemetry.At(err, "prepare", "tool_setup_error")
+			phase.End(err, nil)
 			if err != nil {
 				fmt.Fprintln(log, "harness run:", err)
 				return httpapi.Result{}, err
@@ -30,7 +34,7 @@ func serve(ctx context.Context, addr, token string, config runConfig, emit func(
 			return httpapi.Result{}, err
 		}
 		return agentResponse(result, requestConfig)
-	})
+	}, observer)
 	if err != nil {
 		return err
 	}
@@ -59,7 +63,7 @@ func serve(ctx context.Context, addr, token string, config runConfig, emit func(
 func agentResponse(run harness.Result, config runConfig) (httpapi.Result, error) {
 	response := httpapi.Result{Response: run.Response.Text()}
 	if response.Response == "" {
-		return response, errors.New("model response has no text")
+		return response, telemetry.At(errors.New("model response has no text"), "model", "model_error")
 	}
 	if run.HasUsage {
 		response.Usage = &httpapi.Usage{

@@ -27,7 +27,9 @@ func Stream(ctx context.Context, client *http.Client, endpoint, apiKey string, i
 		return Response{}, err
 	}
 	defer result.Body.Close()
-	return readStream(result.Body, emit)
+	response, err := readStream(result.Body, emit)
+	response.RequestID = result.Header.Get("x-request-id")
+	return response, err
 }
 
 func readStream(body io.Reader, emit func(StreamEvent)) (Response, error) {

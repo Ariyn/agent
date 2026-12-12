@@ -12,6 +12,9 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"custom-harness/internal/telemetry"
+	"go.opentelemetry.io/otel/propagation"
 )
 
 const maxRequestBytes = 16 << 10
@@ -43,6 +46,10 @@ type Result struct {
 
 // NewHandler implements the JSON HTTP contract used by the Node service.
 func NewHandler(shutdown context.Context, token string, timeout time.Duration, run func(context.Context, string) (Result, error)) (http.Handler, error) {
+	return NewObservedHandler(shutdown, token, timeout, run, nil)
+}
+
+func NewObservedHandler(shutdown context.Context, token string, timeout time.Duration, run func(context.Context, string) (Result, error), observer *telemetry.Provider) (http.Handler, error) {
 	if token == "" || hasTokenWhitespace(token) {
 		return nil, errors.New("API token must be a non-empty single token")
 	}
@@ -55,7 +62,7 @@ func NewHandler(shutdown context.Context, token string, timeout time.Duration, r
 	if shutdown == nil {
 		shutdown = context.Background()
 	}
-	api := &handler{shutdown: shutdown, tokenHash: sha256.Sum256([]byte(token)), timeout: timeout, run: run}
+	api := &handler{shutdown: shutdown, tokenHash: sha256.Sum256([]byte(token)), timeout: timeout, run: run, observer: observer}
 	return api, nil
 }
 
@@ -64,6 +71,7 @@ type handler struct {
 	tokenHash [sha256.Size]byte
 	timeout   time.Duration
 	run       func(context.Context, string) (Result, error)
+	observer  *telemetry.Provider
 	mu        sync.Mutex
 	running   bool
 }
@@ -130,7 +138,11 @@ func (h *handler) runPrompt(w http.ResponseWriter, r *http.Request) {
 	}
 	h.mu.Lock()
 	if h.running || h.shutdown.Err() != nil {
+		busy := h.running && h.shutdown.Err() == nil
 		h.mu.Unlock()
+		if busy {
+			h.observer.RejectBusy(r.Context())
+		}
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "agent_unavailable"}, map[string]string{"retry-after": "1"})
 		return
 	}
@@ -142,13 +154,24 @@ func (h *handler) runPrompt(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(deadline)
 	stopShutdown := context.AfterFunc(h.shutdown, cancel)
 	defer func() { stopShutdown(); cancel(); stopDeadline() }()
+	ctx = propagation.TraceContext{}.Extract(ctx, propagation.HeaderCarrier(r.Header))
+	ctx, job := h.observer.StartJob(ctx, "http", prompt)
+	w.Header().Set("X-Job-ID", job.ID)
 	result, err := h.run(ctx, prompt)
+	disconnected := r.Context().Err() != nil
+	expired := errors.Is(deadline.Err(), context.DeadlineExceeded)
+	shuttingDown := h.shutdown.Err() != nil
+	jobErr := err
+	if stop := ctx.Err(); stop != nil && !errors.Is(jobErr, stop) {
+		jobErr = errors.Join(jobErr, stop)
+	}
+	job.Finish(jobErr, result.Response)
 	switch {
-	case r.Context().Err() != nil:
+	case disconnected:
 		return
-	case errors.Is(deadline.Err(), context.DeadlineExceeded):
+	case expired:
 		writeJSON(w, http.StatusGatewayTimeout, map[string]string{"error": "agent_timeout"}, nil)
-	case h.shutdown.Err() != nil:
+	case shuttingDown:
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "agent_unavailable"}, map[string]string{"retry-after": "1"})
 	case err != nil:
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "agent_failed"}, nil)

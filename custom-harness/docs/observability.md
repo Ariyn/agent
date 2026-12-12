@@ -13,9 +13,30 @@
 
 Go 하네스는 OpenTelemetry로 계측하고 OTLP로 Collector에 보낸다. Collector에서 신호별로 라우팅한다. VictoriaMetrics의 메트릭 경로는 `/opentelemetry/v1/metrics`, VictoriaLogs의 로그 경로는 `/insert/opentelemetry/v1/logs`다. Jaeger는 OTLP/gRPC 또는 OTLP/HTTP의 `/v1/traces`를 받는다. [VictoriaMetrics OTLP](https://docs.victoriametrics.com/victoriametrics/integrations/opentelemetry/) · [VictoriaLogs OTLP](https://docs.victoriametrics.com/victorialogs/data-ingestion/opentelemetry/) · [Jaeger OTLP](https://www.jaegertracing.io/docs/2.23/architecture/apis/)
 
+## 로컬 연결
+
+세 백엔드가 실행 중인 환경에서 [Collector 설정](../observability/collector.yaml)을 사용한다. 아래 예시는 VictoriaMetrics와 VictoriaLogs의 단일 노드, Jaeger와 Collector가 같은 호스트에 있는 경우다.
+
+```sh
+export VICTORIAMETRICS_OTLP_ENDPOINT=http://127.0.0.1:8428/opentelemetry/v1/metrics
+export VICTORIALOGS_OTLP_ENDPOINT=http://127.0.0.1:9428/insert/opentelemetry/v1/logs
+export JAEGER_OTLP_ENDPOINT=http://127.0.0.1:14318/v1/traces
+otelcol --config custom-harness/observability/collector.yaml
+```
+
+이 예시에서는 Jaeger의 `4318` 포트를 호스트 `14318`에 연결하고, Collector가 호스트 `4318`에서 하네스를 받는다. Collector와 백엔드를 다른 환경에서 실행할 때는 해당 네트워크 주소에 맞게 설정한다. [Collector 구성](https://opentelemetry.io/docs/collector/configuration/)
+
+```sh
+go -C custom-harness run ./cmd/harness -model gpt-6-luna \
+  -prompt 'Reply with only OK.' -web-search disabled \
+  -otlp-endpoint http://127.0.0.1:4318 -telemetry-sample-percent 100
+```
+
+`OTEL_EXPORTER_OTLP_ENDPOINT`, `HARNESS_TELEMETRY_SAMPLE_PERCENT`, `HARNESS_TELEMETRY_ENVIRONMENT`는 실행 환경과 `.env`에서 읽는다. 기본 샘플링 비율은 10%, 환경 이름은 `local`이다. 설정한 Collector 주소로 메트릭은 전수 전송하고 로그와 트레이스는 잡별로 선택한다. CLI의 잡 ID는 표준 오류, 서비스의 잡 ID는 `X-Job-ID` 응답 헤더에서 확인한다.
+
 ## 메트릭
 
-아래 이름은 Go의 OpenTelemetry 계측 이름이다. 소요 시간은 단조 시계로 초 단위 측정하고, 히스토그램에서 p50과 p95를 본다. 카운터는 일정 시간 동안의 증가량으로 처리량이나 실패율을 계산한다.
+아래 이름은 Go의 OpenTelemetry 계측 이름이다. 소요 시간은 단조 시계로 초 단위 측정하고, 히스토그램에서 p50과 p95를 본다. 준비나 갱신에 포함된 MCP 소요 시간은 중첩되므로 단계별 시간을 합산할 때 유의한다. 카운터는 일정 시간 동안의 증가량으로 처리량이나 실패율을 계산한다.
 
 | 지표 | 유형 | 레이블 | 측정 시점과 의미 |
 | --- | --- | --- | --- |

@@ -71,11 +71,12 @@ func NewTextRequest(model, instructions, prompt string) Request {
 }
 
 type Response struct {
-	ID     string       `json:"id"`
-	Status string       `json:"status"`
-	Output []OutputItem `json:"output"`
-	Usage  *Usage       `json:"usage"`
-	Error  struct {
+	RequestID string       `json:"-"`
+	ID        string       `json:"id"`
+	Status    string       `json:"status"`
+	Output    []OutputItem `json:"output"`
+	Usage     *Usage       `json:"usage"`
+	Error     struct {
 		Code string `json:"code"`
 	} `json:"error"`
 	IncompleteDetails struct {
@@ -105,14 +106,21 @@ type OutputItem struct {
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`
 	Content   []struct {
-		Type    string `json:"type"`
-		Text    string `json:"text"`
-		Refusal string `json:"refusal"`
+		Type        string `json:"type"`
+		Text        string `json:"text"`
+		Refusal     string `json:"refusal"`
+		Annotations []struct {
+			URL string `json:"url"`
+		} `json:"annotations"`
 	} `json:"content"`
 	Action *struct {
 		Type    string   `json:"type"`
 		Query   string   `json:"query"`
 		Queries []string `json:"queries"`
+		URL     string   `json:"url"`
+		Sources []struct {
+			URL string `json:"url"`
+		} `json:"sources"`
 	} `json:"action"`
 	Raw json.RawMessage `json:"-"`
 }
@@ -137,7 +145,9 @@ func Create(ctx context.Context, client *http.Client, endpoint, apiKey string, i
 	if err != nil {
 		return Response{}, fmt.Errorf("read Responses result: %w", err)
 	}
-	return decodeResponse(body)
+	response, err := decodeResponse(body)
+	response.RequestID = result.Header.Get("x-request-id")
+	return response, err
 }
 
 func post(ctx context.Context, client *http.Client, endpoint, apiKey string, input Request, accept string) (*http.Response, error) {

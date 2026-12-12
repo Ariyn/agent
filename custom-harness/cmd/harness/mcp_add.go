@@ -157,7 +157,7 @@ func (config runConfig) addMCP(ctx context.Context, input mcpAddInput) (mcpAddRe
 		result.Status = "added"
 	}
 	if result.Status == "already_exists" {
-		result.AvailableFrom, result.Activation = config.scheduleToolRefresh(latest, input.Server)
+		result.AvailableFrom, result.Activation = config.scheduleToolRefresh(ctx, latest, input.Server)
 		return result, nil
 	}
 	if err := latest.validate(); err != nil {
@@ -174,6 +174,6 @@ func (config runConfig) addMCP(ctx context.Context, input mcpAddInput) (mcpAddRe
 	if err := saveToolsFile(ctx, config.toolsPath, latest); err != nil {
 		return mcpAddResult{}, fmt.Errorf("save tools file: %w", err)
 	}
-	result.AvailableFrom, result.Activation = config.scheduleToolRefresh(latest, input.Server)
+	result.AvailableFrom, result.Activation = config.scheduleToolRefresh(ctx, latest, input.Server)
 	return result, nil
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -162,7 +163,7 @@ func TestRunCancelsToolWithoutSendingAnotherRequest(t *testing.T) {
 	}
 	var terminal Event
 	_, err := Run(ctx, responses.Request{}, respond, []Function{function}, func(event Event) { terminal = event })
-	if err != context.Canceled || rounds != 1 || terminal.Type != "run.finished" || terminal.Status != "cancelled" {
+	if !errors.Is(err, context.Canceled) || rounds != 1 || terminal.Type != "run.finished" || terminal.Status != "cancelled" {
 		t.Fatalf("cancellation did not stop the run: %v, %d model requests, %+v", err, rounds, terminal)
 	}
 }
