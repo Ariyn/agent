@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Go 커스텀 하네스 · 설계와 동작 보고서</title>
+  <style>
+    :root {
+      --paper: #f6f4ee;
+      --surface: #fffdfa;
+      --ink: #172727;
+      --muted: #4e625f;
+      --line: #d5dcd3;
+      --deep: #142b28;
+      --deep-text: #e8f3e9;
+      --accent: #9a442d;
+      --accent-wash: #f8e9dd;
+      --mint: #dceee2;
+      --teal: #235f4d;
+      --mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-padding-top: 1.25rem; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.7 var(--sans); }
+    a { color: var(--teal); text-underline-offset: .22em; }
+    a:hover { color: var(--accent); }
+    :focus-visible { outline: 2px solid #bb623e; outline-offset: 4px; }
+    .skip { position: absolute; top: .8rem; left: .8rem; z-index: 10; padding: .6rem 1rem; background: white; transform: translateY(-180%); }
+    .skip:focus { transform: none; }
+    .shell { width: min(100% - 3rem, 1180px); margin-inline: auto; }
+    .masthead { color: var(--deep-text); background: var(--deep); border-top: 6px solid #c06b4d; }
+    .hero { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 2rem; align-items: end; padding-block: 3.5rem 3.15rem; }
+    .overline { display: block; color: #a9cfba; font-size: .8rem; font-weight: 750; letter-spacing: .06em; }
+    h1, h2, h3, p { margin: 0; }
+    h1, h2, h3 { line-height: 1.25; word-break: keep-all; overflow-wrap: anywhere; }
+    h1 { margin: .75rem 0 1.2rem; font-size: clamp(2.45rem, 6vw, 4.5rem); letter-spacing: -.06em; }
+    .lede { max-width: 43rem; color: #d4e1d7; font-size: clamp(1rem, 1.7vw, 1.13rem); text-wrap: pretty; }
+    .metadata { margin: 0; border-top: 1px solid #54726a; }
+    .metadata div { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding: .55rem 0; border-bottom: 1px solid #54726a; }
+    .metadata dt { color: #acc8b9; font-size: .78rem; }
+    .metadata dd { margin: 0; font: .88rem/1.45 var(--mono); }
+    .layout { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: clamp(2rem, 5vw, 5rem); padding-block: 2.85rem 4rem; }
+    nav { align-self: start; position: sticky; top: 2rem; }
+    nav strong { display: block; padding-bottom: .65rem; border-bottom: 1px solid var(--line); font-size: .82rem; color: var(--muted); }
+    nav ul { margin: .55rem 0 0; padding: 0; list-style: none; }
+    nav a { display: block; padding: .31rem .35rem .31rem 0; color: var(--ink); text-decoration: none; font-size: .9rem; }
+    nav a:hover, nav a:focus-visible { color: var(--accent); text-decoration: underline; }
+    main { min-width: 0; }
+    section + section { margin-top: 3.65rem; }
+    h2 { margin-bottom: .85rem; font-size: clamp(1.5rem, 3.5vw, 2.3rem); letter-spacing: -.043em; }
+    h3 { font-size: 1.04rem; letter-spacing: -.015em; }
+    p + p { margin-top: .8rem; }
+    p { text-wrap: pretty; word-break: keep-all; overflow-wrap: anywhere; }
+    code { font-family: var(--mono); font-size: .875em; overflow-wrap: anywhere; }
+    :not(pre) > code { padding: .10em .25em; border-radius: 4px; background: #eaf0e8; color: #25493e; }
+    pre { margin: .85rem 0 0; padding: 1rem 1.1rem; border-radius: 9px; background: var(--deep); color: var(--deep-text); overflow: auto; font: .84rem/1.55 var(--mono); }
+    pre code { font-size: inherit; }
+    .intro { max-width: 46rem; color: var(--muted); }
+    .facts { display: grid; grid-template-columns: repeat(4, 1fr); margin: 1.25rem 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface); }
+    .facts div { padding: .8rem .9rem; }
+    .facts div + div { border-left: 1px solid var(--line); }
+    .facts dt { font-size: .78rem; color: var(--muted); }
+    .facts dd { margin: 0; color: var(--teal); font: 700 clamp(1rem, 2.8vw, 1.55rem)/1.4 var(--mono); }
+    figure { margin: 1.25rem 0 0; }
+    figcaption, .sources { margin: .65rem 0 0; font-size: .82rem; color: var(--muted); }
+    .sources a + a::before { content: " · "; color: var(--muted); }
+    .diagram { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.12fr) auto minmax(0, 1.2fr); gap: .65rem; align-items: center; padding: 1.15rem; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+    .stack { display: grid; gap: .55rem; }
+    .node { min-width: 0; padding: .65rem .75rem; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
+    .node strong, .node small { display: block; }
+    .node strong { font-size: .9rem; line-height: 1.35; }
+    .node small { margin-top: .22rem; color: var(--muted); font-size: .77rem; line-height: 1.5; }
+    .node.core { color: var(--deep-text); background: var(--deep); border-color: var(--deep); padding-block: 1rem; }
+    .node.core small { color: #bad4c4; }
+    .arrow { color: var(--teal); text-align: center; font-size: 1.1rem; }
+    .arrow .vertical { display: none; }
+    .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-top: 1rem; }
+    .panel { padding: 1rem 1.05rem; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+    .panel p, .panel ul { margin-top: .6rem; }
+    .panel ul { padding-left: 1.25rem; margin-bottom: 0; }
+    .panel li + li { margin-top: .3rem; }
+    .scroll { margin-top: 1rem; overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+    table { width: 100%; border-collapse: collapse; font-size: .9rem; line-height: 1.55; text-align: left; }
+    caption { text-align: left; padding: .7rem .9rem; font-weight: 700; }
+    th, td { padding: .62rem .83rem; vertical-align: top; }
+    thead th { background: #e8efe6; color: #29483f; }
+    tbody th { font-weight: 700; }
+    tbody tr + tr > * { border-top: 1px solid var(--line); }
+    .map th[scope="row"] { width: 31%; }
+    .steps { margin: 1.1rem 0 0; padding: 0; list-style: none; counter-reset: flow; }
+    .steps li { position: relative; padding: .05rem 0 1.05rem 2.65rem; counter-increment: flow; }
+    .steps li:last-child { padding-bottom: 0; }
+    .steps li::before { content: counter(flow); position: absolute; top: 0; left: 0; display: grid; place-items: center; width: 1.8rem; height: 1.8rem; border-radius: 50%; background: var(--mint); color: var(--teal); font: 700 .82rem var(--mono); }
+    .steps li::after { content: ""; position: absolute; top: 1.95rem; bottom: .12rem; left: .89rem; border-left: 1px solid var(--line); }
+    .steps li:last-child::after { display: none; }
+    .steps p { margin-top: .25rem; }
+    .note { margin-top: 1rem; padding: .8rem 1rem; border-radius: 0 9px 9px 0; border-left: 3px solid #b36a4c; background: var(--accent-wash); color: #563628; }
+    .subhead { margin-top: 1.6rem; }
+    .subhead + p { margin-top: .4rem; }
+    .after-block { margin-top: 1rem; }
+    .trace { margin-top: 1.1rem; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: hidden; }
+    .trace details + details { border-top: 1px solid var(--line); }
+    .trace summary { display: grid; grid-template-columns: 4.3rem minmax(0, 1fr) auto; gap: .6rem; align-items: baseline; padding: .73rem .95rem; cursor: pointer; list-style: none; }
+    .trace summary::-webkit-details-marker { display: none; }
+    .trace summary:hover, .trace details[open] summary { background: #edf3ea; }
+    .trace summary:focus-visible { outline-offset: -4px; }
+    .trace summary::after { content: "+"; color: var(--teal); font: 700 1rem var(--mono); }
+    .trace details[open] summary::after { content: "−"; }
+    .trace summary span { color: var(--teal); font: 700 .78rem var(--mono); }
+    .trace summary strong { font-size: .94rem; line-height: 1.45; }
+    .trace details p { padding: .65rem 1rem .78rem; font-size: .92rem; }
+    .trace details p + p { margin: 0; padding-top: 0; }
+    .pass { color: var(--teal); font-weight: 750; white-space: nowrap; }
+    .command { margin-top: 1rem; }
+    .bottom { padding-block: 1rem 1.3rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .82rem; }
+    @media (max-width: 880px) {
+      .layout { grid-template-columns: 1fr; gap: 1.5rem; padding-top: 1.35rem; }
+      nav { position: static; }
+      nav ul { display: flex; flex-wrap: wrap; gap: .05rem 1rem; }
+    }
+    @media (max-width: 610px) {
+      .shell { width: calc(100% - 1.5rem); }
+      .hero, .pair { grid-template-columns: 1fr; }
+      .hero { gap: 1.3rem; padding-block: 2.25rem 1.7rem; }
+      .metadata { max-width: 19rem; }
+      .diagram { grid-template-columns: 1fr; gap: .48rem; }
+      .arrow .horizontal { display: none; }
+      .arrow .vertical { display: inline; }
+      .facts { grid-template-columns: 1fr 1fr; }
+      .facts div + div { border-left: 0; }
+      .facts div:nth-child(even) { border-left: 1px solid var(--line); }
+      .facts div:nth-child(n+3) { border-top: 1px solid var(--line); }
+      section + section { margin-top: 2.5rem; }
+      .scroll th, .scroll td { padding-inline: .58rem; }
+    }
+    @media print {
+      .shell { width: 100%; }
+      .masthead { color: var(--ink); background: white; border-top: 0; }
+      .hero { padding-block: .5rem; }
+      .overline, .lede, .metadata dt { color: var(--muted); }
+      .layout { display: block; padding: .5rem 0; }
+      nav, .skip { display: none; }
+      body { font-size: 11pt; background: white; }
+      h2, h3, summary { break-after: avoid; }
+      figure, .facts, .panel, pre, details, tr { break-inside: avoid; }
+      .trace details:not([open]) > :not(summary) { display: block; content-visibility: visible; }
+      .trace details::details-content { content-visibility: visible; }
+      pre { white-space: pre-wrap; background: #f1f4ed; color: var(--ink); }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#overview">본문으로 건너뛰기</a>
+  <header class="masthead">
+    <div class="shell hero">
+      <div>
+        <span class="overline">저장소 기술 보고서</span>
+        <h1>Go 커스텀 하네스</h1>
+        <p class="lede">CLI나 HTTP로 프롬프트를 받아 Responses API를 호출하고, 모델이 요청한 도구를 실행해 최종 답변을 돌려주는 구현이다. 모델 요청과 도구 실행 사이에서 하네스가 어떤 상태를 관리하는지 따라간다.</p>
+      </div>
+      <dl class="metadata">
+        <div><dt>작성일 (KST)</dt><dd><time datetime="2026-12-12">2026-12-12</time></dd></div>
+        <div><dt>기준 소스</dt><dd>main · 2a57473</dd></div>
+        <div><dt>모듈</dt><dd>custom-harness</dd></div>
+      </dl>
+    </div>
+  </header>
+  <div class="shell layout">
+    <nav aria-label="보고서 목차">
+      <strong>목차</strong>
+      <ul>
+        <li><a href="#overview">설계 개요</a></li>
+        <li><a href="#loop">모델과 도구의 왕복</a></li>
+        <li><a href="#tools">도구 구성과 실행 경계</a></li>
+        <li><a href="#mcp">MCP 등록·제거</a></li>
+        <li><a href="#interfaces">CLI·HTTP와 로그</a></li>
+        <li><a href="#evidence">검증 결과와 현재 범위</a></li>
+      </ul>
+    </nav>
+    <main>
+      <section id="overview" aria-labelledby="overview-title">
+        <h2 id="overview-title">설계 개요</h2>
+        <p class="intro">기존 TypeScript 서비스가 Codex SDK 스레드에 맡기는 모델·도구 왕복을 Go 하네스는 직접 제어한다. CLI와 HTTP는 같은 실행 루프를 사용한다. 기존 호출자는 같은 형태의 HTTP 요청을 보낼 수 있고, 브라우저 작업은 저장소의 Playwright MCP 서버를 공유한다.</p>
+        <dl class="facts">
+          <div><dt>실행 제한 시간</dt><dd>120초</dd></div>
+          <div><dt>실행당 모델 요청</dt><dd>최대 24회</dd></div>
+          <div><dt>HTTP 동시 실행</dt><dd>1건</dd></div>
+          <div><dt>HTTP 본문 상한</dt><dd>16 KiB</dd></div>
+        </dl>
+        <figure aria-labelledby="architecture-caption">
+          <div class="diagram">
+            <div class="stack">
+              <div class="node"><strong>CLI</strong><small>프롬프트·플래그 → 터미널 출력</small></div>
+              <div class="node"><strong>HTTP 서비스</strong><small>인증·입력 검사 → JSON 응답</small></div>
+            </div>
+            <div class="arrow" aria-hidden="true"><span class="horizontal">⇄</span><span class="vertical">⇅</span></div>
+            <div class="node core"><strong>Go 하네스</strong><small>요청 구성 · 모델 호출 · 도구 실행 · 이벤트 기록</small></div>
+            <div class="arrow" aria-hidden="true"><span class="horizontal">⇄</span><span class="vertical">⇅</span></div>
+            <div class="stack">
+              <div class="node"><strong>Responses API</strong><small>모델 출력·사용량, 내장 웹 검색</small></div>
+              <div class="node"><strong>로컬 도구</strong><small>워크스페이스 파일 읽기</small></div>
+              <div class="node"><strong>MCP 서버</strong><small>STDIO Playwright 또는 Streamable HTTP</small></div>
+            </div>
+          </div>
+          <figcaption id="architecture-caption">웹 검색은 Responses API가 수행한다. 파일 읽기와 MCP 호출은 모델 응답을 받은 뒤 Go 하네스가 실행한다.</figcaption>
+        </figure>
+        <div class="scroll" tabindex="0" role="region" aria-label="구현 파일과 역할">
+          <table class="map">
+            <thead><tr><th scope="col">구현 위치</th><th scope="col">역할</th></tr></thead>
+            <tbody>
+              <tr><th scope="row"><a href="../cmd/harness/main.go">cmd/harness/main.go</a></th><td>CLI 플래그와 환경 설정을 읽고 단일 실행, dry-run, HTTP 모드를 선택한다.</td></tr>
+              <tr><th scope="row"><a href="../cmd/harness/run.go">cmd/harness/run.go</a></th><td>Responses 요청과 실행 도구를 함께 구성하고 MCP 연결의 생명주기를 관리한다.</td></tr>
+              <tr><th scope="row"><a href="../internal/harness/loop.go">internal/harness/loop.go</a></th><td>모델 요청을 반복하고, 도구 결과를 다음 요청에 추가하며, 토큰과 이벤트를 모은다.</td></tr>
+              <tr><th scope="row"><a href="../internal/responses/responses.go">internal/responses/</a></th><td>Responses 요청과 출력 형식을 정의하고 JSON과 SSE를 해석한다.</td></tr>
+              <tr><th scope="row"><a href="../internal/httpapi/handler.go">internal/httpapi/handler.go</a></th><td>기존 HTTP 계약의 인증, 입력 제한, 단일 실행 슬롯과 오류 응답을 구현한다.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="sources"><a href="../README.md">Go 하네스 README</a> <a href="../../README.md">기존 SDK 서비스 README</a></p>
+      </section>
+
+      <section id="loop" aria-labelledby="loop-title">
+        <h2 id="loop-title">모델과 도구의 왕복</h2>
+        <p class="intro">모델 응답 한 건을 한 라운드로 센다. 완료된 응답에 함수 호출이 남아 있으면 하네스가 호출을 실행하고 다음 라운드를 시작한다.</p>
+        <ol class="steps">
+          <li><h3>첫 요청 구성</h3><p>모델, 지침, 사용자 메시지와 활성 도구 정의를 <code>POST /v1/responses</code>로 보낸다. <code>store: false</code>를 쓰며 함수 도구가 있으면 <code>reasoning.encrypted_content</code>를 요청한다.</p></li>
+          <li><h3>응답 완료와 호출 확인</h3><p>JSON 응답 또는 SSE의 종료 응답에서 상태 <code>completed</code>를 확인한다. 함수 호출 ID가 비어 있거나 이전 호출과 중복되거나, 호출 상태가 불완전하면 해당 응답의 도구 실행 전에 중단한다.</p></li>
+          <li><h3>도구를 순서대로 실행</h3><p>응답의 원본 출력 항목을 다음 입력에 먼저 붙인다. 이어서 함수 호출을 모델이 반환한 순서대로 실행하고, 같은 <code>call_id</code>를 가진 <code>function_call_output</code>을 덧붙인다. 개별 도구 오류는 해당 호출의 오류 결과로 모델에 돌아간다.</p></li>
+          <li><h3>다음 라운드로 진행하거나 종료</h3><p>관리 모드에서는 이 시점에 대기 중인 도구 변경을 반영한다. 함수 호출이 없는 완료 응답에서 최종 텍스트를 꺼낸다. 24번째 응답이 다시 도구를 요구하면 그 호출을 실행하기 전에 제한 오류를 반환한다.</p></li>
+        </ol>
+        <div class="note"><strong>파일 읽기 예시.</strong> <code>fixture.txt</code>의 배포 환경을 묻는 요청에서, 모델이 <code>read_file</code>을 선택하면 도구 결과에 <code>deployment_env=staging-lab</code>이 담긴다. 다음 모델 호출은 첫 요청의 메시지와 출력 항목, 파일 읽기 결과를 함께 받는다.</div>
+        <p class="sources"><a href="../internal/harness/loop.go">실행 루프</a> <a href="../internal/harness/loop_test.go">왕복·제한 테스트</a> <a href="../testdata/workspace/fixture.txt">파일 예제</a></p>
+      </section>
+
+      <section id="tools" aria-labelledby="tools-title">
+        <h2 id="tools-title">도구 구성과 실행 경계</h2>
+        <p class="intro">실행 파일에 기본 도구 선언이 내장된다. <code>-tools-file</code>은 선언 전체를 교체한다. 선언에 포함된 도구 중 실행 설정에서 활성화된 항목만 모델 요청에 들어간다.</p>
+        <div class="scroll" tabindex="0" role="region" aria-label="도구 유형과 활성 조건">
+          <table>
+            <thead><tr><th scope="col">유형</th><th scope="col">제공 도구</th><th scope="col">실행 위치와 조건</th></tr></thead>
+            <tbody>
+              <tr><th scope="row"><code>local</code></th><td><code>read_file</code></td><td>Go 핸들러. <code>-workspace</code>가 필요하다. <code>os.Root</code> 안에서 상대 경로로 열린 일반 UTF-8 파일을 최대 64 KiB 읽는다.</td></tr>
+              <tr><th scope="row"><code>hosted</code></th><td><code>web_search</code></td><td>Responses API. 검색 모드가 켜져야 한다. 내장 도구 예산의 기본값은 모델 응답당 12회이고 <code>-max-tool-calls 0</code>은 API 기본 동작을 사용한다.</td></tr>
+              <tr><th scope="row"><code>mcp</code></th><td>Playwright와 선언된 서버 도구</td><td>STDIO 또는 Streamable HTTP. <code>tools/list</code>의 입력 스키마를 모델 함수로 변환한다. 모델에 노출하는 <code>name</code>을 서버의 실제 <code>tool</code>에 연결해 <code>tools/call</code>을 보낸다.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="pair">
+          <article class="panel">
+            <h3>검색 모드</h3>
+            <p>Go CLI는 <code>disabled</code>, HTTP는 <code>live</code>가 기본이다. <code>live</code>는 <code>external_web_access</code>를 켠다. <code>cached</code>와 <code>indexed</code>는 Go에서 같은 요청 설정으로 매핑된다. 기존 SDK의 <code>indexed</code>와 접근 범위가 다를 수 있다.</p>
+          </article>
+          <article class="panel">
+            <h3>MCP 연결</h3>
+            <p>STDIO는 설정된 자식 프로세스에 연결한다. 일반 STDIO 자식에는 <code>PATH</code>를 전달한다. Streamable HTTP는 선언된 HTTP(S) 엔드포인트로 연결하며, 전용 인증 헤더 설정은 제공되지 않는다. 개별 MCP 도구 호출의 제한은 30초다.</p>
+          </article>
+        </div>
+        <h3 class="subhead">Playwright에서 읽기와 조작</h3>
+        <p>기본 Playwright 프리셋은 <code>PLAYWRIGHT_ORIGIN</code>을 설정하면 켜진다. <code>read_page</code>는 별도 브라우저에서 같은 오리진의 GET·HEAD 요청으로 렌더링된 본문을 최대 8,000자 반환한다. <code>browser_observe</code>는 조작용 탭의 현재 화면에서 보이는 요소를 최대 24개 반환한다. <code>browser_click</code>, <code>browser_type</code>, <code>browser_scroll</code> 뒤에는 다시 관찰해 최신 참조를 얻는다. 같은 오리진의 폼 제출은 조작 모드에서 가능하고, 리디렉션은 차단된다.</p>
+        <p class="sources"><a href="../cmd/harness/tools.default.json">기본 선언</a> <a href="../internal/harness/read_file.go">파일 읽기</a> <a href="../internal/harness/mcp.go">MCP 연결</a> <a href="../../src/playwright-mcp.ts">Playwright 서버</a> <a href="../../src/playwright-browser.ts">브라우저 경계</a></p>
+      </section>
+
+      <section id="mcp" aria-labelledby="mcp-title">
+        <h2 id="mcp-title">MCP 등록·제거와 반영 시점</h2>
+        <p class="intro"><code>-manage-tools</code>와 기존 <code>-tools-file</code>을 함께 지정하면 모델에 <code>mcp_add</code>와 <code>mcp_remove</code>가 제공된다. HTTP 모드에서도 같은 플래그를 켜면 서비스 토큰으로 인증된 프롬프트에 관리 도구가 노출된다.</p>
+        <div class="pair">
+          <article class="panel">
+            <h3><code>mcp_add</code>로 추가</h3>
+            <p>새 연결은 Streamable HTTP로 등록한다. 기존 STDIO 서버는 설정된 이름으로 참조한다. 새 바인딩은 서버가 공개한 도구 목록에서 확인한 뒤 저장한다. 동일 바인딩을 다시 요청하면 <code>already_exists</code>를 반환하고, 이름이나 연결 충돌은 오류로 돌려준다.</p>
+          </article>
+          <article class="panel">
+            <h3><code>mcp_remove</code>로 제거</h3>
+            <p>서버와 그 서버에 묶인 도구 선언을 한 번에 지운다. 서버와 통신할 필요가 없으며, 이미 없는 서버는 <code>already_absent</code>로 처리한다.</p>
+          </article>
+        </div>
+        <p class="after-block">파일 변경은 별도의 <code>.lock</code> 파일로 직렬화한다. 잠금을 잡은 뒤 최신 선언을 다시 읽고, 같은 디렉터리의 임시 파일에 기록해 원자적으로 교체한다. 관리 도구가 돌려주는 <code>activation: "pending"</code>은 파일 저장과 런타임 반영 사이의 상태를 나타낸다.</p>
+        <h3 class="subhead">테스트에서 재현한 5개 라운드</h3>
+        <p class="intro">각 라운드를 열면 해당 모델 요청에 보였던 도구와 호출 후 바뀐 상태를 볼 수 있다.</p>
+        <div class="trace">
+          <details open>
+            <summary><span>라운드 1</span><strong>inventory 도구를 추가한다</strong></summary>
+            <p>모델에는 기존 <code>keep_echo</code>, 관리 도구 두 개, <code>web_search</code>가 보인다. <code>mcp_add</code>가 서버의 <code>echo</code>를 <code>lookup_stock</code>으로 저장한다. 라운드의 호출이 끝나면 <code>tools.refreshed</code>가 기록된다.</p>
+          </details>
+          <details>
+            <summary><span>라운드 2</span><strong>새 도구 lookup_stock을 호출한다</strong></summary>
+            <p>다음 요청의 도구 목록에 <code>lookup_stock</code>이 포함된다. 모델이 이를 호출하고 서버의 응답이 다음 입력에 추가된다.</p>
+          </details>
+          <details>
+            <summary><span>라운드 3</span><strong>서버 제거와 마지막 호출을 같은 응답에서 처리한다</strong></summary>
+            <p>모델이 <code>mcp_remove</code>에 이어 <code>lookup_stock</code>을 한 응답에서 요청한다. 두 호출은 라운드 시작 시의 레지스트리로 처리되므로 두 번째 호출도 성공한다. 호출이 모두 끝난 뒤 새 도구 목록으로 교체하고 제거한 서버의 연결을 닫는다.</p>
+          </details>
+          <details>
+            <summary><span>라운드 4</span><strong>기존 서버의 연결을 계속 사용한다</strong></summary>
+            <p>모델 요청에서 <code>lookup_stock</code>이 빠진다. 남아 있는 <code>keep_echo</code>는 기존 MCP 연결에서 실행된다.</p>
+          </details>
+          <details>
+            <summary><span>라운드 5</span><strong>도구 호출 없이 최종 답변을 받는다</strong></summary>
+            <p>마지막 호출 결과를 받은 모델이 완료 텍스트를 반환한다. 실행이 끝나면서 남은 연결을 닫는다.</p>
+          </details>
+        </div>
+        <div class="note"><strong>활성화에 실패하면.</strong> 저장된 파일은 유지하고, 진행 중인 실행은 직전 도구 목록과 연결을 계속 쓴다. 모델 지침에 알림을 추가하고 <code>tools.refresh_failed</code>를 기록한다. 다음 HTTP 요청은 지정된 도구 파일을 다시 읽는다.</div>
+        <p class="sources"><a href="../cmd/harness/mcp_add.go">등록</a> <a href="../cmd/harness/mcp_remove.go">제거</a> <a href="../cmd/harness/tool_store.go">파일 저장</a> <a href="../cmd/harness/round_tools.go">세션 재사용</a> <a href="../cmd/harness/round_tools_test.go">라운드·실패 재현</a></p>
+      </section>
+
+      <section id="interfaces" aria-labelledby="interfaces-title">
+        <h2 id="interfaces-title">CLI·HTTP와 로그</h2>
+        <div class="pair">
+          <article class="panel">
+            <h3>CLI 실행</h3>
+            <ul>
+              <li>모델은 <code>-model</code>, 프로세스 환경, <code>.env</code> 순으로 결정한다. 실제 호출에는 <code>OPENAI_API_KEY</code>가 필요하다.</li>
+              <li>기본 출력은 최종 텍스트다. <code>-stream</code>은 SSE 텍스트 조각을 표시하고, <code>-json</code>은 마지막 모델 응답 원문을 출력한다.</li>
+              <li><code>-dry-run</code>은 첫 요청 JSON을 출력한다. 활성 MCP가 있으면 모델 호출 없이 도구 스키마를 먼저 조회한다.</li>
+            </ul>
+          </article>
+          <article class="panel">
+            <h3>HTTP 서비스</h3>
+            <ul>
+              <li><code>GET /healthz</code>는 <code>{"status":"ok"}</code>를 반환한다. 모델 연결 확인은 인증된 실행 요청으로 한다.</li>
+              <li><code>POST /v1/run</code>에는 <code>Authorization: Bearer …</code>, <code>application/json</code>, 비어 있지 않은 문자열 <code>prompt</code>가 필요하다.</li>
+              <li>모델 SSE는 서버가 내부에서 소비한다. 호출자에게는 <code>response</code>, 전체 라운드 합산 <code>usage</code>와 활성 설정에 따른 <code>webSearches</code>·<code>toolCalls</code>를 JSON으로 돌려준다.</li>
+            </ul>
+          </article>
+        </div>
+        <div class="scroll" tabindex="0" role="region" aria-label="HTTP 오류 응답">
+          <table>
+            <thead><tr><th scope="col">상태</th><th scope="col">응답 코드</th><th scope="col">발생 조건</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">400·401·404</th><td><code>invalid_json</code> / <code>prompt_required</code> / <code>unauthorized</code> / <code>not_found</code></td><td>JSON·프롬프트 오류, 토큰 오류, 경로·메서드 불일치</td></tr>
+              <tr><th scope="row">413·415</th><td><code>request_too_large</code> / <code>expected_json</code></td><td>16 KiB 초과 또는 잘못된 콘텐츠 유형</td></tr>
+              <tr><th scope="row">502</th><td><code>agent_failed</code></td><td>준비·모델 호출·실행 루프 실패 또는 최종 응답 텍스트 없음</td></tr>
+              <tr><th scope="row">503</th><td><code>agent_unavailable</code></td><td>다른 실행이 슬롯을 사용 중이거나 서버 종료 중</td></tr>
+              <tr><th scope="row">504</th><td><code>agent_timeout</code></td><td>실행 제한 시간 120초 도달</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="after-block">CLI 종료 신호, HTTP 연결 끊김, 서버 종료는 실행 컨텍스트를 취소한다. 모델 요청과 MCP 호출은 이 컨텍스트를 받는다. HTTP 클라이언트가 연결을 끊으면 응답 전송을 생략하고 실행 슬롯을 반환한다.</p>
+        <h3 class="subhead">실행 순서 추적</h3>
+        <p><code>-events /tmp/harness-events.jsonl</code>로 실행 ID와 순번이 붙은 JSONL을 남긴다. <code>model.started</code>와 <code>model.finished</code>로 라운드를, <code>tool.started</code>와 <code>tool.finished</code>의 <code>call_id</code>로 도구 실행을 연결한다. 검색 액션은 <code>web_search.action</code>, 검색어는 <code>web_search.completed</code>로 기록된다. 검색과 브라우저 호출의 교차 순서는 JSONL의 <code>seq</code>에서 확인할 수 있다.</p>
+        <p class="sources"><a href="../cmd/harness/main.go">CLI와 로그 설정</a> <a href="../cmd/harness/server.go">HTTP 응답 변환</a> <a href="../internal/httpapi/handler.go">HTTP 핸들러</a> <a href="../internal/responses/stream.go">SSE 파서</a></p>
+      </section>
+
+      <section id="evidence" aria-labelledby="evidence-title">
+        <h2 id="evidence-title">검증 결과와 현재 범위</h2>
+        <div class="scroll" tabindex="0" role="region" aria-label="작성 시 실행한 검증">
+          <table>
+            <caption>2026년 12월 12일 로컬 검증</caption>
+            <thead><tr><th scope="col">실행한 검사</th><th scope="col">결과</th><th scope="col">확인한 범위</th></tr></thead>
+            <tbody>
+              <tr><th scope="row"><code>go -C custom-harness test -count=1 ./...</code></th><td class="pass">4개 패키지 통과</td><td>로컬 테스트 서버·모의 모델로 함수 왕복, 요청 한도, 파일 경계, SSE, HTTP 인증·취소, MCP 검증·라운드 갱신을 재현했다.</td></tr>
+              <tr><th scope="row">CLI <code>-dry-run</code>과 파일 fixture</th><td class="pass">확인</td><td>첫 모델 요청에 사용자 메시지, <code>read_file</code> 정의, 암호화 추론 포함 옵션이 들어갔다.</td></tr>
+              <tr><th scope="row"><code>pnpm test:browser</code></th><td class="pass">1개 통과</td><td>공용 Playwright MCP를 직접 호출해 로컬 화면 관찰, 입력, 제출, 스크롤, 오래된 참조 거부를 확인했다.</td></tr>
+              <tr><th scope="row"><code>pnpm typecheck</code></th><td class="pass">통과</td><td>공용 Playwright 구현을 포함한 TypeScript 타입 검사를 실행했다.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <figure class="command" aria-labelledby="dry-caption">
+          <figcaption id="dry-caption">저장소 루트에서 첫 모델 요청 JSON을 재현하는 명령</figcaption>
+          <pre><code>PLAYWRIGHT_ORIGIN='' go -C custom-harness run ./cmd/harness \
+  -env-file /dev/null -model gpt-6-luna -web-search disabled \
+  -workspace testdata/workspace \
+  -prompt 'fixture.txt의 배포 환경 이름을 알려줘.' -dry-run</code></pre>
+        </figure>
+        <h3 class="subhead">저장소에 기록된 실서비스 비교</h3>
+        <p>2026년 12월 11일 로드맵 기록에서 Go와 SDK는 각각 초기화한 작업 보드의 읽기·추가·완료에 성공했다. 기록된 지연은 Go 14.5초, SDK 20.9초였다. 긴 검색 사례에서 Go는 90.6초에 5/8점으로 기록됐고, SDK는 두 번 모두 120초 제한에 도달했다. 이번 검증은 로컬 테스트와 dry-run을 사용했으며, 실서비스 관측값은 12월 11일 기록에서 가져왔다.</p>
+        <p class="sources"><a href="roadmap.md">병행 실행과 비교 기록</a> <a href="../../evals/necron-parade-ready.json">검색 평가 기준</a> <a href="../../test/playwright-mcp.test.mjs">브라우저 통합 테스트</a></p>
+        <h3 class="subhead">현재 구현의 범위</h3>
+        <p>라운드의 대화 상태는 실행 중 메모리의 <code>input</code>에 누적된다. MCP 도구 선언 파일은 실행 이후에도 유지된다. 프로세스 재시작 후 실행 재개와 누적 입력 압축은 로드맵 과제다. 계획과 완료 기준을 먼저 만드는 절차는 별도 실험으로 기록되어 있다.</p>
+        <p class="sources"><a href="roadmap.md">하네스 로드맵</a> <a href="plan-and-acceptance-experiment.md">계획·완료 기준 실험</a></p>
+      </section>
+    </main>
+  </div>
+  <footer class="shell bottom">Go 커스텀 하네스 · 소스 기준 <code>2a57473</code></footer>
+</body>
+</html>
