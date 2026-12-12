@@ -92,6 +92,8 @@ CLI에 `-stream`을 붙이면 모델의 SSE 텍스트를 받는 대로 표시한
 
 CLI의 종료 신호와 HTTP 연결 종료는 실행 컨텍스트를 취소한다. HTTP 서버는 Responses API의 SSE를 내부적으로 소비하고 기존 호출자에게 JSON으로 응답한다.
 
+메트릭과 잡별 로그·트레이스의 수집 설계는 [관측성 문서](docs/observability.md)를 참고한다.
+
 ## Playwright와 웹 검색
 
 저장소 루트에서 기존 Playwright를 준비한 뒤 로컬 작업 보드를 시작한다.

@@ -6,6 +6,8 @@
 
 [계획과 완료 기준 실험](plan-and-acceptance-experiment.md)은 사전에 생성한 기준으로 Go CLI 검색 결과를 평가한 실행을 기록한다.
 
+실행 지표, 잡 단위 샘플링, eBPF 검토는 [관측성 설계](observability.md)에 정리했다.
+
 Go로 최소 루프를 읽는 순서는 [Function calling](responses-api/function-calling.md) → [Responses streaming events](responses-api/streaming-events.md) → [Pi agent-loop.ts](pi/agent-loop.md)다.
 
 ## Responses API
