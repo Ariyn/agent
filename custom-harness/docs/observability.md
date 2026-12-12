@@ -44,12 +44,7 @@ Collector 자체 메트릭에서는 로그 레코드·스팬·메트릭 포인�
 
 ## 잡 단위 샘플링과 조회
 
-1. 도구를 준비하기 전에 `job_id`를 발급한다. 설정한 샘플링 비율과 ID의 결정적 해시로 로그·트레이스 수집 여부를 한 번 결정한다.
-2. 선택된 잡은 `job_id` 속성이 붙은 루트 스팬과 준비, 모델 요청, MCP 연결 및 호출, 목록 갱신, 정리의 하위 스팬을 보낸다. 모든 하위 스팬은 루트의 샘플링 결정을 따른다.
-3. 같은 잡의 구조화 로그에는 `job_id`, `trace_id`, `span_id`, `seq`, 라운드 번호, `call_id`, 단계, 소요 시간, 결과를 기록한다. 모델 요청·응답과 도구 입출력에는 비밀값을 마스킹한다. 스트리밍에서는 첫 텍스트 시점과 최종 출력을 남긴다.
-4. VictoriaLogs의 스트림 필드는 서비스와 환경처럼 값의 종류가 적은 필드로 두고, `job_id`와 `trace_id`는 일반 필드로 보관한다. VictoriaMetrics에서 지연이 증가한 시간대를 찾고, 같은 시간대 로그에서 잡을 골라 `trace_id`로 Jaeger에서 조회한다.
-
-샘플링 결정은 잡 시작 시 고정된다. 전체 실패율과 중단 원인은 전수 메트릭으로 확인하고, 선택된 잡은 로그와 트레이스로 내부 흐름을 확인한다. [OpenTelemetry 샘플링](https://opentelemetry.io/docs/concepts/sampling/) · [VictoriaLogs 스트림과 필드](https://docs.victoriametrics.com/victorialogs/keyconcepts/)
+도구 준비 전에 발급한 `job_id`로 로그와 트레이스의 샘플링을 한 번 결정한다. VictoriaMetrics에서 지연이 증가한 시간대를 찾고, VictoriaLogs에서 잡을 골라 `trace_id`로 Jaeger에서 조회한다. 샘플링 방식, 구조화 로그 필드, 스팬 구조와 실패 검증은 [잡 단위 로그와 트레이스 설계](job-logs-and-traces.md)에 정리했다.
 
 ## eBPF 검토
 
