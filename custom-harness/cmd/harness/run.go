@@ -126,6 +126,7 @@ func (config runConfig) prepareAfter(ctx context.Context, prompt string, previou
 				}
 			}
 			if function, ok := servers[tool.Server][tool.Name]; ok {
+				function.Retry = tool.Retry
 				functions = append(functions, function)
 			}
 		case "hosted":

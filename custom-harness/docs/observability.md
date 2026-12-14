@@ -50,7 +50,7 @@ go -C custom-harness run ./cmd/harness -model gpt-6-luna \
 | `harness.model.cached_input_tokens` | 카운터 · 토큰 | 선택적 `model` | 모델 응답의 캐시 입력 토큰을 누적. 전체 입력의 부분집합이며 캐시 비율은 같은 기간의 두 합계로 계산 |
 | `harness.job.stopped` | 카운터 · 잡 | `stage`, `reason` | 타임아웃, 취소, 모델 라운드 제한, 오류로 중단된 잡을 한 번 집계 |
 | `harness.job.model_rounds` | 히스토그램 · 요청 | — | 잡 종료 시 실제로 시작한 모델 API 왕복 횟수 |
-| `harness.job.tool_calls` | 히스토그램 · 호출 | `tool_kind` | 잡 종료 시 유형별로 시작한 호출 수. 내장 도구는 관측한 호출 항목을 센다 |
+| `harness.job.tool_calls` | 히스토그램 · 호출 | `tool_kind` | 잡 종료 시 유형별로 시작한 호출 수. 실제 재시도도 한 건으로 집계하며, 내장 도구는 관측한 호출 항목을 센다 |
 | `harness.web_search.actions` | 카운터 · 동작 | `action` | 내장 웹 검색의 `search`, `open_page`, `find_in_page` 등을 호출 ID 단위로 집계 |
 | `harness.web_search.queries` | 카운터 · 검색어 | — | 한 검색 동작에 포함된 검색어 개수의 합 |
 | `harness.mcp.operations` | 카운터 · 작업 | `operation`, `outcome` | MCP 서버 준비와 도구 목록 갱신의 성공·실패. 잡이 계속 진행되는 갱신 실패도 집계 |

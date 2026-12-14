@@ -64,7 +64,7 @@ harness.job
 ```
 
 - 루트 `harness.job`에는 `job_id`, 실행 방식, 최종 `outcome`, 중단 `stage`와 `reason`을 둔다. 중단 단계는 정리를 시작하기 전에 확정한다. 루트는 취소와 타임아웃에서도 자원 정리가 끝난 뒤 닫는다.
-- `harness.round`는 한 모델 요청에서 해당 응답의 도구 호출과 도구 목록 갱신까지를 묶는다. `model.request`는 요청 전송부터 응답 또는 스트림 종료까지, `tool.call`은 실제 핸들러 실행부터 결과까지를 측정한다. 상세 로그는 해당 동작의 스팬 ID를 쓴다. 내장 검색 동작의 내부 소요 시간 대신, 제공자가 반환한 동작을 모델 요청에 대응하는 로그에 남긴다.
+- `harness.round`는 한 모델 요청에서 해당 응답의 도구 호출과 도구 목록 갱신까지를 묶는다. `model.request`는 요청 전송부터 응답 또는 스트림 종료까지, `tool.call`은 모델이 요청한 도구 호출 전체를 측정한다. 재시도 정책이 설정된 도구는 `tool.attempt` 하위 스팬에서 시도 번호와 결과를 볼 수 있다. 예산이나 시간 때문에 재시도를 건너뛰면 `tool.retry_skipped` 로그에 사유를 남긴다. 내장 검색 동작의 내부 소요 시간 대신, 제공자가 반환한 동작을 모델 요청에 대응하는 로그에 남긴다.
 - 스팬 이름은 고정하고 모델·서버·도구 이름과 `call_id`, `response_id`는 스팬 속성으로 남긴다. 컨트롤하는 HTTP MCP 서버에는 W3C `traceparent`를 전파할 수 있다. 로컬과 STDIO 도구는 하네스에서 호출 경계를 스팬으로 기록한다. [OpenTelemetry 컨텍스트 전파](https://opentelemetry.io/docs/concepts/context-propagation/)
 
 ## 전송과 조회

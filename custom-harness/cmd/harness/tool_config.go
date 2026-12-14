@@ -11,6 +11,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+
+	"custom-harness/internal/harness"
 )
 
 //go:embed tools.default.json
@@ -24,12 +26,13 @@ type toolConfig struct {
 }
 
 type toolDeclaration struct {
-	Name    string `json:"name"`
-	Kind    string `json:"kind"`
-	Handler string `json:"handler,omitempty"`
-	Server  string `json:"server,omitempty"`
-	Tool    string `json:"tool,omitempty"`
-	Type    string `json:"type,omitempty"`
+	Name    string               `json:"name"`
+	Kind    string               `json:"kind"`
+	Handler string               `json:"handler,omitempty"`
+	Server  string               `json:"server,omitempty"`
+	Tool    string               `json:"tool,omitempty"`
+	Type    string               `json:"type,omitempty"`
+	Retry   *harness.RetryPolicy `json:"retry,omitempty"`
 }
 
 type mcpServerConfig struct {
@@ -123,6 +126,12 @@ func (tool toolDeclaration) validate(servers map[string]mcpServerConfig) error {
 		}
 	default:
 		return fmt.Errorf("unknown kind %q", tool.Kind)
+	}
+	if tool.Retry != nil {
+		if tool.Kind != "mcp" || servers[tool.Server].Transport != "streamable_http" {
+			return errors.New("retry requires a streamable_http MCP tool")
+		}
+		return tool.Retry.Validate()
 	}
 	return nil
 }

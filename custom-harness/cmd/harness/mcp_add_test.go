@@ -87,6 +87,19 @@ func TestMCPAddWritesOnlyValidatedBindings(t *testing.T) {
 	}
 }
 
+func TestMCPAddPreservesExistingRetryPolicy(t *testing.T) {
+	path := emptyToolsFile(t)
+	manifest := []byte(`{"mcp_servers":{"fixture":{"transport":"streamable_http","url":"https://example.com/mcp"}},"tools":[{"name":"lookup","kind":"mcp","server":"fixture","tool":"lookup","retry":{"read_only":true,"max_attempts":2,"on":["connection_refused"]}}]}`)
+	if err := os.WriteFile(path, manifest, 0600); err != nil {
+		t.Fatal(err)
+	}
+	config := runConfig{toolsPath: path, manageTools: true}
+	output, err := config.mcpAddFunction().Call(t.Context(), `{"server":"fixture","tools":[{"name":"lookup","tool":"lookup"}]}`)
+	if err != nil || !strings.Contains(output, `"status":"already_exists"`) || !bytes.Equal(manifest, readToolsBytes(t, path)) {
+		t.Fatalf("MCP add returned %q, %v, or changed the saved retry policy", output, err)
+	}
+}
+
 func TestConcurrentMCPAddsPreserveBothBindings(t *testing.T) {
 	url := startEchoMCP(t)
 	path := emptyToolsFile(t)

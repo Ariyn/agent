@@ -139,7 +139,7 @@ func (l *Ledger) Available() int {
 
 func (l *Ledger) WebOverrun() bool { return l.overLimit > 0 }
 
-func Spend(ctx context.Context, action string) error {
+func Check(ctx context.Context, action string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -151,7 +151,16 @@ func Spend(ctx context.Context, action string) error {
 		log(ctx, "budget.denied", action, ledger.Weight(action), ledger.Available())
 		return ErrCredits
 	}
-	ledger.charge(ctx, action, 1)
+	return nil
+}
+
+func Spend(ctx context.Context, action string) error {
+	if err := Check(ctx, action); err != nil {
+		return err
+	}
+	if ledger := From(ctx); ledger != nil {
+		ledger.charge(ctx, action, 1)
+	}
 	return nil
 }
 

@@ -166,6 +166,29 @@ CLI와 HTTP 서비스는 같은 [기본 선언](cmd/harness/tools.default.json)�
 
 `read_file`은 `-workspace`가 있어야 활성화된다. Playwright 프리셋은 `PLAYWRIGHT_ORIGIN`을 설정해야 활성화된다. `web_search`는 기존 웹 검색 모드와 호출 상한을 적용한다. `-dry-run`은 MCP 서버에서 도구 스키마를 조회한 뒤 Responses 요청을 출력한다.
 
+### 도구별 재시도
+
+`-tools-file`의 `tools` 목록에서 읽기 전용 Streamable HTTP MCP 도구에 `retry`를 지정할 수 있다. 예를 들어 위 목록의 `lookup` 선언을 다음처럼 수정한다.
+
+```json
+{
+  "name": "lookup",
+  "kind": "mcp",
+  "server": "remote",
+  "tool": "lookup",
+  "retry": {
+    "read_only": true,
+    "max_attempts": 2,
+    "on": ["connection_refused", "connect_timeout"],
+    "backoff_ms": 500
+  }
+}
+```
+
+운영자가 읽기 전용임을 확인한 도구에 `read_only`를 설정한다. `max_attempts: 2`는 최초 호출과 재시도 한 번을 뜻한다. 위 오류가 연결을 얻기 전에 발생하면 지정한 시간만큼 기다려 재시도한다. 연결을 얻은 뒤의 오류는 모델에 전달한다. `retry`를 생략하면 한 번 호출한다.
+
+재시도 대기 전과 호출 직전에 잡의 남은 시간과 예산을 확인한다. 실제 시도마다 도구 가중치가 차감되며, 재시도가 차단되면 첫 오류를 모델에 전달한다. JSONL의 `tool.attempt.finished`와 `tool.retry_skipped`에서 각 시도와 생략 사유를 확인할 수 있다. 모델에는 원래 호출 ID로 결과 한 건을 전달한다.
+
 ### 내부 도구로 MCP 추가 및 제거
 
 `-manage-tools`와 기존 `-tools-file`을 함께 지정하면 하네스가 모델에 `mcp_add`와 `mcp_remove`를 제공한다. 등록 목록을 새로 시작하려면 도구 파일에 `{"tools":[]}`를 저장한다. `-listen`과 함께 쓰면 서비스 토큰으로 인증된 요청에도 관리 도구가 노출된다.

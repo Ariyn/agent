@@ -20,6 +20,7 @@ type Function struct {
 	Server     string
 	Call       func(context.Context, string) (string, error)
 	MCP        bool
+	Retry      *RetryPolicy
 }
 
 type Event struct {
@@ -33,6 +34,8 @@ type Event struct {
 	Tool       string          `json:"tool,omitempty"`
 	Server     string          `json:"server,omitempty"`
 	Action     string          `json:"action,omitempty"`
+	Attempt    int             `json:"attempt,omitempty"`
+	Reason     string          `json:"reason,omitempty"`
 	Query      string          `json:"query,omitempty"`
 	Delta      string          `json:"delta,omitempty"`
 	ToolNames  []string        `json:"tool_names,omitempty"`
@@ -366,11 +369,7 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 			record(event)
 			output, toolErr := "", errors.New("unknown tool")
 			if found {
-				toolErr = budget.Spend(toolCtx, toolAction(kind))
-				if toolErr == nil {
-					job.ToolStarted(kind)
-					output, toolErr = function.Call(toolCtx, call.Arguments)
-				}
+				output, toolErr = invokeTool(toolCtx, function, kind, call.Arguments, event, record)
 				if ctx.Err() == nil && errors.Is(context.Cause(workCtx), budget.ErrTime) && errors.Is(toolErr, context.DeadlineExceeded) {
 					toolErr = budget.ErrTime
 				}

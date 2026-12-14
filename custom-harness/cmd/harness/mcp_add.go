@@ -148,7 +148,7 @@ func (config runConfig) addMCP(ctx context.Context, input mcpAddInput) (mcpAddRe
 	for _, name := range result.Tools {
 		tool := toolDeclaration{Name: name, Kind: "mcp", Server: input.Server, Tool: bindings[name]}
 		if existing, ok := registered[name]; ok {
-			if existing != tool {
+			if existing.Kind != tool.Kind || existing.Server != tool.Server || existing.Tool != tool.Tool {
 				return mcpAddResult{}, fmt.Errorf("tool %q already has a different binding", name)
 			}
 			continue

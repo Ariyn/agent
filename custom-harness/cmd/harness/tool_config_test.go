@@ -63,6 +63,24 @@ func TestToolConfigRejectsInvalidBindings(t *testing.T) {
 	}
 }
 
+func TestToolConfigRejectsInvalidRetryPolicies(t *testing.T) {
+	const tool = `{"mcp_servers":{"fixture":{"transport":"streamable_http","url":"https://example.com/mcp"}},"tools":[{"name":"lookup","kind":"mcp","server":"fixture","tool":"lookup","retry":`
+	for _, tc := range []struct{ policy, want string }{
+		{`{"max_attempts":2,"on":["connection_refused"]}`, "requires read_only"},
+		{`{"read_only":true,"max_attempts":3,"on":["connection_refused"]}`, "max_attempts must be 2"},
+		{`{"read_only":true,"max_attempts":2,"on":["connection_refused"],"backoff_ms":120001}`, "backoff_ms"},
+		{`{"read_only":true,"max_attempts":2,"on":["response_timeout"]}`, "unsupported or duplicate"},
+	} {
+		if _, err := parseTools([]byte(tool + tc.policy + `}]}`)); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("policy %s: got %v, want %q", tc.policy, err, tc.want)
+		}
+	}
+	const stdio = `{"mcp_servers":{"fixture":{"transport":"stdio","command":"fixture"}},"tools":[{"name":"lookup","kind":"mcp","server":"fixture","tool":"lookup","retry":{"read_only":true,"max_attempts":2,"on":["connection_refused"]}}]}`
+	if _, err := parseTools([]byte(stdio)); err == nil || !strings.Contains(err.Error(), "requires a streamable_http MCP tool") {
+		t.Fatalf("stdio retry got %v", err)
+	}
+}
+
 func startEchoMCP(t *testing.T) string {
 	t.Helper()
 	httpServer := httptest.NewServer(echoMCPHandler(nil))
@@ -86,7 +104,7 @@ func echoMCPHandler(opts *mcp.ServerOptions) http.Handler {
 
 func TestDeclaredHTTPMCPToolRoundTrip(t *testing.T) {
 	manifest := `{"mcp_servers":{"fixture":{"transport":"streamable_http","url":"` + startEchoMCP(t) + `"}},` +
-		`"tools":[{"name":"public_echo","kind":"mcp","server":"fixture","tool":"echo"},{"name":"web_search","kind":"hosted","type":"web_search"}]}`
+		`"tools":[{"name":"public_echo","kind":"mcp","server":"fixture","tool":"echo","retry":{"read_only":true,"max_attempts":2,"on":["connection_refused"],"backoff_ms":10}},{"name":"web_search","kind":"hosted","type":"web_search"}]}`
 	tools, err := parseTools([]byte(manifest))
 	if err != nil {
 		t.Fatal(err)
@@ -99,6 +117,9 @@ func TestDeclaredHTTPMCPToolRoundTrip(t *testing.T) {
 	defer cleanup()
 	if len(request.Tools) != 2 || len(functions) != 1 || functions[0].Definition.Name != "public_echo" {
 		t.Fatalf("unexpected tool registrations %v", request.Tools)
+	}
+	if retry := functions[0].Retry; retry == nil || retry.MaxAttempts != 2 || retry.BackoffMS != 10 {
+		t.Fatalf("unexpected retry policy %+v", retry)
 	}
 	web, ok := request.Tools[1].(responses.WebSearchTool)
 	if !ok || web.Type != "web_search" || !web.ExternalWebAccess || request.MaxToolCalls != 12 {
