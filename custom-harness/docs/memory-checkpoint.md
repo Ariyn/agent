@@ -8,6 +8,29 @@
 
 재개 시 최초 마감 시각과 저장한 원장을 적용한다. 새 컨텍스트의 예산으로 잔액을 초기화하지 않는다. 관측성 잡을 사용하는 경우 같은 잡 컨텍스트를 유지한다. 모델 요청 횟수는 누적 결과의 FinalRound에 남고, Step과 이벤트 순번도 이어진다.
 
-도구 구성은 고정되며 워크스페이스 등 도구 자원은 완료까지 열어 둔다. 체크포인트는 같은 프로세스의 잡 객체에만 남는다. CLI와 HTTP의 기존 실행 방식은 그대로다.
+도구 구성은 고정되며 워크스페이스 등 도구 자원은 완료까지 열어 둔다. 명시적으로 저장하지 않으면 체크포인트는 같은 프로세스의 잡 객체에만 남는다. CLI와 HTTP의 기존 실행 방식은 그대로다.
 
 검증은 custom-harness에서 `go test ./internal/harness -run TestMemoryJob -v`로 수행한다. 모델 응답은 테스트 함수가 제공하고 파일은 실제로 읽는다.
+
+## SQLite에 명시적으로 저장하기
+
+`harness.CheckpointStore`는 잡 ID별 최신 체크포인트 한 건을 관리한다. 실행이 일시 정지되거나 완료된 뒤 호출자가 저장한다. 아직 실행하지 않은 잡과 실행 중이거나 실패한 잡은 체크포인트를 꺼낼 수 없다.
+
+```go
+func save(ctx context.Context, store harness.CheckpointStore, job *harness.MemoryJob) (string, error) {
+    snapshot, err := job.Checkpoint()
+    if err != nil {
+        return "", err
+    }
+    if err := store.Save(ctx, snapshot); err != nil {
+        return "", err
+    }
+    return snapshot.JobID(), nil
+}
+```
+
+`checkpointsqlite.Open(ctx, path)`로 파일을 열고 사용 후 `Close()`를 호출한다. 다시 열어 `store.Load(ctx, id)`를 호출하면 상태와 예산을 담은 `harness.Checkpoint`를 얻는다. 저장된 데이터에는 원본 입력과 도구 출력이 들어 있으므로 도구가 읽을 수 없는 전용 디렉터리에 둔다. 새 파일은 0600으로 생성하며 암호화하지 않는다.
+
+- 단일 SQL 문으로 최신 Step을 저장한다. 같은 Step의 동일한 내용은 다시 저장할 수 있다. 이전 Step 또는 같은 Step의 다른 내용은 `harness.ErrCheckpointConflict`로 거부한다.
+- 없는 잡은 `harness.ErrCheckpointNotFound`를 반환한다. 지원하지 않는 버전과 잘못된 식별자는 오류로 처리한다.
+- 저장은 자동으로 실행되지 않는다. 실행 함수, 인증 정보 설정, 연결은 체크포인트에 포함하지 않는다. 로드한 상태에 실행 환경을 연결하여 다른 프로세스에서 재개하는 기능은 아직 없다.

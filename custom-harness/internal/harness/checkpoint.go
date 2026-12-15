@@ -27,7 +27,8 @@ type executionState struct {
 	done              bool
 }
 
-type checkpoint struct {
+// Checkpoint contains execution data only, without runtime bindings.
+type Checkpoint struct {
 	state    executionState
 	budget   budget.Snapshot
 	deadline time.Time
@@ -38,7 +39,7 @@ type checkpoint struct {
 type MemoryJob struct {
 	running   atomic.Bool
 	mu        sync.Mutex
-	saved     checkpoint
+	saved     Checkpoint
 	respond   Respond
 	functions []Function
 	emit      func(Event)
@@ -65,7 +66,7 @@ func NewMemoryJob(request responses.Request, respond Respond, functions []Functi
 			request.Tools[i] = tool
 		}
 	}
-	return &MemoryJob{saved: checkpoint{state: executionState{request: request}}, respond: respond, functions: slices.Clone(functions), emit: emit, hooks: slices.Clone(hooks)}, nil
+	return &MemoryJob{saved: Checkpoint{state: executionState{request: request}}, respond: respond, functions: slices.Clone(functions), emit: emit, hooks: slices.Clone(hooks)}, nil
 }
 
 // Run executes up to maxSteps more steps (zero means through completion).
