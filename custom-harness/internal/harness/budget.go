@@ -100,3 +100,14 @@ func PreviewBudgetRequest(ctx context.Context, request responses.Request, functi
 	planned, _, _ := planBudgetRequest(ctx, request, registry, 1, "")
 	return planned
 }
+
+func webBudgetHook() StepHook {
+	return StepHook{Post: func(ctx context.Context, s Step) {
+		if s.Kind != StepModelRequest {
+			return
+		}
+		if ledger := budget.From(ctx); ledger != nil {
+			ledger.SettleWeb(ctx, s.WebSearchCalls, s.ResponseReceived)
+		}
+	}}
+}

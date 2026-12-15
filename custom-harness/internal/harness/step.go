@@ -18,18 +18,21 @@ const (
 // Step is a snapshot of one model request or logical tool call (including retries).
 // Input and Output may contain sensitive, unredacted data.
 type Step struct {
-	RunID         string           `json:"run_id"`
-	Seq           int              `json:"seq"`
-	Round         int              `json:"round"`
-	Kind          StepKind         `json:"kind"`
-	Tool          string           `json:"tool,omitempty"`
-	CallID        string           `json:"call_id,omitempty"`
-	Usage         *responses.Usage `json:"usage,omitempty"`
-	Server        string           `json:"server,omitempty"`
-	Input         json.RawMessage  `json:"input,omitempty"`
-	Output        json.RawMessage  `json:"output,omitempty"`
-	Error         string           `json:"error,omitempty"`
-	SnapshotError string           `json:"snapshot_error,omitempty"`
+	RunID          string   `json:"run_id"`
+	Seq            int      `json:"seq"`
+	Round          int      `json:"round"`
+	Kind           StepKind `json:"kind"`
+	Tool           string   `json:"tool,omitempty"`
+	CallID         string   `json:"call_id,omitempty"`
+	WebSearchCalls int      `json:"web_search_calls,omitempty"`
+	// ResponseReceived includes failed and incomplete terminal responses.
+	ResponseReceived bool             `json:"response_received"`
+	Usage            *responses.Usage `json:"usage,omitempty"`
+	Server           string           `json:"server,omitempty"`
+	Input            json.RawMessage  `json:"input,omitempty"`
+	Output           json.RawMessage  `json:"output,omitempty"`
+	Error            string           `json:"error,omitempty"`
+	SnapshotError    string           `json:"snapshot_error,omitempty"`
 }
 
 // StepHook observes execution synchronously in registration order.
@@ -42,7 +45,7 @@ type StepHook struct {
 type stepHooks struct {
 	runID    string
 	seq      int
-	defaults StepHook
+	defaults []StepHook
 	hooks    []StepHook
 }
 
@@ -52,9 +55,13 @@ func (h *stepHooks) begin(ctx context.Context, round int, kind StepKind, server 
 	if call, ok := input.(responses.OutputItem); ok {
 		s.Tool, s.CallID = call.Name, call.CallID
 	}
-	// Built-in observers only need metadata. Avoid encoding the full conversation
+	// Built-in hooks only need metadata. Avoid encoding the full conversation
 	// unless a caller explicitly registers a snapshot hook.
-	h.defaults.Pre(ctx, s)
+	for _, hook := range h.defaults {
+		if hook.Pre != nil {
+			hook.Pre(ctx, s)
+		}
+	}
 	if len(h.hooks) == 0 {
 		return s
 	}
@@ -74,7 +81,11 @@ func (h *stepHooks) end(ctx context.Context, s Step, output any, err error) {
 	if err != nil {
 		s.Error = err.Error()
 	}
-	h.defaults.Post(ctx, s)
+	for _, hook := range h.defaults {
+		if hook.Post != nil {
+			hook.Post(ctx, s)
+		}
+	}
 	if len(h.hooks) == 0 {
 		return
 	}

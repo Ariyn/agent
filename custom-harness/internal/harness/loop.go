@@ -116,7 +116,7 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 		event.RunID, event.Seq = runID, seq
 		emit(event)
 	}
-	steps := stepHooks{runID: runID, defaults: observationHook(&result, record), hooks: hooks}
+	steps := stepHooks{runID: runID, defaults: []StepHook{webBudgetHook(), observationHook(&result, record)}, hooks: hooks}
 	record(Event{Type: "run.started"})
 	defer func() {
 		record(Event{Type: "run.finished", Status: eventStatus(err)})
@@ -169,7 +169,7 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 		var searchAttempts int
 		chargedSearches := make(map[string]bool)
 		countSearch := func(item responses.OutputItem) {
-			if ledger == nil || !settledSearch(item) {
+			if !settledSearch(item) {
 				return
 			}
 			if item.ID != "" {
@@ -258,7 +258,6 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 		if modelErr == nil {
 			modelErr = response.CompletionError()
 		}
-		steps.end(modelCtx, modelStep, response, modelErr)
 		modelFields := telemetry.Fields{"request_id": response.RequestID, "response_id": response.ID, "response_status": response.Status}
 		if response.Usage != nil {
 			modelFields["input_tokens"] = response.Usage.InputTokens
@@ -277,9 +276,9 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 				}
 			}
 		}
-		if ledger != nil {
-			ledger.SettleWeb(modelCtx, searchAttempts, err == nil)
-		}
+		modelStep.WebSearchCalls = searchAttempts
+		modelStep.ResponseReceived = err == nil
+		steps.end(modelCtx, modelStep, response, modelErr)
 		if job.CapturesPayloads() {
 			modelFields["citations"] = citations
 			if output := response.Text(); output != "" {
