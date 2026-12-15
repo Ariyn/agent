@@ -82,8 +82,8 @@ func ToolNames(request responses.Request) []string {
 	return names
 }
 
-func Run(ctx context.Context, request responses.Request, respond Respond, functions []Function, emit func(Event)) (Result, error) {
-	return RunWithToolRefresh(ctx, request, respond, functions, emit, nil)
+func Run(ctx context.Context, request responses.Request, respond Respond, functions []Function, emit func(Event), hooks ...StepHook) (Result, error) {
+	return RunWithToolRefresh(ctx, request, respond, functions, emit, nil, hooks...)
 }
 
 // RefreshTools runs after all calls from a model response have completed. It may
@@ -91,7 +91,7 @@ func Run(ctx context.Context, request responses.Request, respond Respond, functi
 // A nil list keeps the current registry. An error must leave the request intact.
 type RefreshTools func(context.Context, *responses.Request) ([]Function, error)
 
-func RunWithToolRefresh(ctx context.Context, request responses.Request, respond Respond, functions []Function, emit func(Event), refresh RefreshTools) (result Result, err error) {
+func RunWithToolRefresh(ctx context.Context, request responses.Request, respond Respond, functions []Function, emit func(Event), refresh RefreshTools, hooks ...StepHook) (result Result, err error) {
 	registry := make(map[string]Function, len(functions))
 	register := func(functions []Function) {
 		clear(registry)
@@ -110,6 +110,7 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 	} else {
 		runID = job.ID
 	}
+	steps := stepHooks{runID: runID, hooks: hooks}
 	seq := 0
 	record := func(event Event) {
 		seq++
@@ -220,6 +221,7 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 		var streamed strings.Builder
 		var streamedBytes int
 		var interruptedSources []string
+		modelStep := steps.begin(modelCtx, round, StepModelRequest, "", planned)
 		response, err := respond(modelCtx, planned, func(event responses.StreamEvent) {
 			switch {
 			case event.Type == "response.output_text.delta":
@@ -257,6 +259,7 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 		if modelErr == nil {
 			modelErr = response.CompletionError()
 		}
+		steps.end(modelCtx, modelStep, response, modelErr)
 		modelFields := telemetry.Fields{"request_id": response.RequestID, "response_id": response.ID, "response_status": response.Status}
 		if response.Usage != nil {
 			result.HasUsage = true
@@ -367,6 +370,7 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 			})
 			event := Event{Round: round, Type: "tool.started", Tool: call.Name, CallID: call.CallID, Server: function.Server}
 			record(event)
+			toolStep := steps.begin(toolCtx, round, StepToolCall, function.Server, call)
 			output, toolErr := "", errors.New("unknown tool")
 			if found {
 				output, toolErr = invokeTool(toolCtx, function, kind, call.Arguments, event, record)
@@ -374,6 +378,7 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 					toolErr = budget.ErrTime
 				}
 			}
+			steps.end(toolCtx, toolStep, output, toolErr)
 			event.Type, event.Status = "tool.finished", "completed"
 			if toolErr != nil {
 				event.Status = "failed"
