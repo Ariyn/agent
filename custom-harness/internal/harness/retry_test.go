@@ -152,7 +152,7 @@ func TestRetryBackoffMustFitExplorationDeadline(t *testing.T) {
 	var events []string
 	_, err := invokeTool(ctx, tool, "mcp", "{}", Event{}, func(event Event) {
 		events = append(events, event.Type+"/"+event.Reason)
-	})
+	}, func() error { t.Fatal("unexpected retry"); return nil })
 	if err != dialErr || called != 1 || !slices.Equal(events, []string{"tool.attempt.finished/connection_refused", "tool.retry_skipped/deadline"}) {
 		t.Fatalf("error %v, calls %d, events %v", err, called, events)
 	}

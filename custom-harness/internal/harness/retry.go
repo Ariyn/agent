@@ -51,11 +51,8 @@ func (policy RetryPolicy) Validate() error {
 	return nil
 }
 
-func invokeTool(ctx context.Context, tool Function, kind, arguments string, event Event, record func(Event)) (string, error) {
+func invokeTool(ctx context.Context, tool Function, kind, arguments string, event Event, record func(Event), beforeRetry func() error) (string, error) {
 	action := toolAction(kind)
-	if err := budget.Spend(ctx, action); err != nil {
-		return "", err
-	}
 	if tool.Retry == nil {
 		telemetry.FromContext(ctx).ToolStarted(kind)
 		return tool.Call(ctx, arguments)
@@ -70,7 +67,7 @@ func invokeTool(ctx context.Context, tool Function, kind, arguments string, even
 		recordRetrySkipped(ctx, event, stop, record)
 		return output, err
 	}
-	if stop := budget.Spend(ctx, action); stop != nil {
+	if stop := beforeRetry(); stop != nil {
 		recordRetrySkipped(ctx, event, stop, record)
 		return output, err
 	}

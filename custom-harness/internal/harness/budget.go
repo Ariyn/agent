@@ -101,13 +101,36 @@ func PreviewBudgetRequest(ctx context.Context, request responses.Request, functi
 	return planned
 }
 
-func webBudgetHook() StepHook {
-	return StepHook{Post: func(ctx context.Context, s Step) {
-		if s.Kind != StepModelRequest {
-			return
+// budgetHook is mandatory and can reject an attempt before execution.
+// Fixed costs are paid once per attempt. Only web searches need settlement.
+type budgetHook struct{}
+
+func (budgetHook) Pre(ctx context.Context, s Step) error {
+	switch s.Kind {
+	case StepToolCall:
+		// Unknown tools produce an error result without an execution attempt.
+		if s.ToolKind == "" {
+			return nil
 		}
+		return budget.Spend(ctx, toolAction(s.ToolKind))
+	case StepModelRequest:
+		ledger := budget.From(ctx)
+		if s.FinalReason != "" && ledger != nil {
+			ledger.StartFinal(ctx, s.FinalReason)
+		} else if err := budget.Spend(ctx, budget.ModelRequest); err != nil {
+			return err
+		}
+		if ledger != nil {
+			ledger.ReserveWeb(ctx, s.WebSearchLimit)
+		}
+	}
+	return nil
+}
+
+func (budgetHook) Post(ctx context.Context, s Step) {
+	if s.Kind == StepModelRequest {
 		if ledger := budget.From(ctx); ledger != nil {
 			ledger.SettleWeb(ctx, s.WebSearchCalls, s.ResponseReceived)
 		}
-	}}
+	}
 }

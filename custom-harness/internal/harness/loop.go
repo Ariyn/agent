@@ -116,7 +116,7 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 		event.RunID, event.Seq = runID, seq
 		emit(event)
 	}
-	steps := stepHooks{runID: runID, defaults: []StepHook{webBudgetHook(), observationHook(&result, record)}, hooks: hooks}
+	steps := stepHooks{runID: runID, observer: observationHook(&result, record), hooks: hooks}
 	record(Event{Type: "run.started"})
 	defer func() {
 		record(Event{Type: "run.finished", Status: eventStatus(err)})
@@ -137,10 +137,8 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 		}
 		var roundCtx context.Context
 		roundCtx, roundPhase = telemetry.Begin(activeCtx, "harness.round", "", "", telemetry.Fields{"round": round})
-		if finalReason != "" {
-			ledger.StartFinal(roundCtx, finalReason)
-			record(Event{Round: round, Type: "budget.final_answer", Action: finalReason})
-		} else if err := budget.Spend(roundCtx, budget.ModelRequest); err != nil {
+		modelStep := Step{Round: round, Kind: StepModelRequest, FinalReason: finalReason, WebSearchLimit: webCalls}
+		if err := steps.budget.Pre(roundCtx, modelStep); err != nil {
 			if ctx.Err() == nil && errors.Is(context.Cause(workCtx), budget.ErrTime) {
 				roundPhase.End(nil, nil)
 				roundPhase = nil
@@ -148,6 +146,9 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 				continue
 			}
 			return result, telemetry.At(err, "model", "model_error")
+		}
+		if finalReason != "" {
+			record(Event{Round: round, Type: "budget.final_answer", Action: finalReason})
 		}
 		result.FinalRound = round
 		start := Event{Round: round, Type: "model.started"}
@@ -163,9 +164,6 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 			"round": round, "model": request.Model, "tool_names": names, "input_items": len(request.Input),
 			"instructions": telemetry.Payload(planned.Instructions),
 		})
-		if ledger != nil {
-			ledger.ReserveWeb(modelCtx, webCalls)
-		}
 		var searchAttempts int
 		chargedSearches := make(map[string]bool)
 		countSearch := func(item responses.OutputItem) {
@@ -220,7 +218,7 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 		var streamed strings.Builder
 		var streamedBytes int
 		var interruptedSources []string
-		modelStep := steps.begin(modelCtx, round, StepModelRequest, "", planned)
+		modelStep = steps.begin(modelCtx, modelStep, planned)
 		response, err := respond(modelCtx, planned, func(event responses.StreamEvent) {
 			switch {
 			case event.Type == "response.output_text.delta":
@@ -359,11 +357,20 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 				"round": round, "call_id": call.CallID, "tool_kind": kind, "tool": call.Name, "server": function.Server,
 				"arguments": telemetry.Payload(call.Arguments),
 			})
-			toolStep := steps.begin(toolCtx, round, StepToolCall, function.Server, call)
-			event := toolStartEvent(toolStep)
-			output, toolErr := "", errors.New("unknown tool")
+			toolStep := Step{Round: round, Kind: StepToolCall, Server: function.Server, Tool: call.Name, CallID: call.CallID}
 			if found {
-				output, toolErr = invokeTool(toolCtx, function, kind, call.Arguments, event, record)
+				toolStep.ToolKind = kind
+			}
+			toolErr := steps.budget.Pre(toolCtx, toolStep)
+			toolStep = steps.begin(toolCtx, toolStep, call)
+			event := toolStartEvent(toolStep)
+			var output string
+			if !found {
+				toolErr = errors.New("unknown tool")
+			} else if toolErr == nil {
+				output, toolErr = invokeTool(toolCtx, function, kind, call.Arguments, event, record, func() error {
+					return steps.budget.Pre(toolCtx, toolStep)
+				})
 				if ctx.Err() == nil && errors.Is(context.Cause(workCtx), budget.ErrTime) && errors.Is(toolErr, context.DeadlineExceeded) {
 					toolErr = budget.ErrTime
 				}

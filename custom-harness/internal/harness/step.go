@@ -24,6 +24,9 @@ type Step struct {
 	Kind           StepKind `json:"kind"`
 	Tool           string   `json:"tool,omitempty"`
 	CallID         string   `json:"call_id,omitempty"`
+	ToolKind       string   `json:"tool_kind,omitempty"`
+	FinalReason    string   `json:"final_reason,omitempty"`
+	WebSearchLimit int      `json:"web_search_limit,omitempty"`
 	WebSearchCalls int      `json:"web_search_calls,omitempty"`
 	// ResponseReceived includes failed and incomplete terminal responses.
 	ResponseReceived bool             `json:"response_received"`
@@ -45,23 +48,17 @@ type StepHook struct {
 type stepHooks struct {
 	runID    string
 	seq      int
-	defaults []StepHook
+	budget   budgetHook
+	observer StepHook
 	hooks    []StepHook
 }
 
-func (h *stepHooks) begin(ctx context.Context, round int, kind StepKind, server string, input any) Step {
+func (h *stepHooks) begin(ctx context.Context, s Step, input any) Step {
 	h.seq++
-	s := Step{RunID: h.runID, Seq: h.seq, Round: round, Kind: kind, Server: server}
-	if call, ok := input.(responses.OutputItem); ok {
-		s.Tool, s.CallID = call.Name, call.CallID
-	}
+	s.RunID, s.Seq = h.runID, h.seq
 	// Built-in hooks only need metadata. Avoid encoding the full conversation
 	// unless a caller explicitly registers a snapshot hook.
-	for _, hook := range h.defaults {
-		if hook.Pre != nil {
-			hook.Pre(ctx, s)
-		}
-	}
+	h.observer.Pre(ctx, s)
 	if len(h.hooks) == 0 {
 		return s
 	}
@@ -81,11 +78,8 @@ func (h *stepHooks) end(ctx context.Context, s Step, output any, err error) {
 	if err != nil {
 		s.Error = err.Error()
 	}
-	for _, hook := range h.defaults {
-		if hook.Post != nil {
-			hook.Post(ctx, s)
-		}
-	}
+	h.budget.Post(ctx, s)
+	h.observer.Post(ctx, s)
 	if len(h.hooks) == 0 {
 		return
 	}
