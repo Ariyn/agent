@@ -92,6 +92,11 @@ func Run(ctx context.Context, request responses.Request, respond Respond, functi
 type RefreshTools func(context.Context, *responses.Request) ([]Function, error)
 
 func RunWithToolRefresh(ctx context.Context, request responses.Request, respond Respond, functions []Function, emit func(Event), refresh RefreshTools, hooks ...StepHook) (result Result, err error) {
+	return runLoop(ctx, &executionState{request: request}, 0, respond, functions, emit, refresh, hooks)
+}
+
+func runLoop(ctx context.Context, state *executionState, maxSteps int, respond Respond, functions []Function, emit func(Event), refresh RefreshTools, hooks []StepHook) (result Result, err error) {
+	request, result := state.request, state.result
 	registry := make(map[string]Function, len(functions))
 	register := func(functions []Function) {
 		clear(registry)
@@ -104,45 +109,139 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 	ledger := budget.From(ctx)
 	workCtx, stopWork := ledger.Exploration(ctx)
 	defer stopWork()
-	var runID string
-	if job == nil {
-		runID = rand.Text()
-	} else {
-		runID = job.ID
+	resuming := state.runID != ""
+	if !resuming {
+		if job == nil {
+			state.runID = rand.Text()
+		} else {
+			state.runID = job.ID
+		}
+		state.seenCalls = make(map[string]bool)
 	}
-	seq := 0
 	record := func(event Event) {
-		seq++
-		event.RunID, event.Seq = runID, seq
+		state.eventSeq++
+		event.RunID, event.Seq = state.runID, state.eventSeq
 		emit(event)
 	}
-	steps := stepHooks{runID: runID, observer: observationHook(&result, record), hooks: hooks}
-	record(Event{Type: "run.started"})
+	steps := stepHooks{runID: state.runID, seq: state.stepSeq, observer: observationHook(&result, record), hooks: hooks}
+	if resuming {
+		record(Event{Type: "run.resumed"})
+	} else {
+		record(Event{Type: "run.started"})
+	}
 	defer func() {
+		state.request, state.result, state.stepSeq = request, result, steps.seq
+		if err == nil && !state.done {
+			record(Event{Type: "run.paused"})
+			return
+		}
 		record(Event{Type: "run.finished", Status: eventStatus(err)})
 	}()
-
-	seenCalls := make(map[string]bool)
-	var finalize string
 	var roundPhase *telemetry.Phase
+	var roundCtx context.Context
 	defer func() { roundPhase.End(err, nil) }()
-	for round := 1; ; round++ {
+	for {
+		if maxSteps > 0 && steps.seq-state.stepSeq >= maxSteps {
+			return result, nil
+		}
+		round := result.FinalRound + 1
+		if len(state.pending) > 0 {
+			round = result.FinalRound
+			if roundPhase == nil {
+				roundCtx, roundPhase = telemetry.Begin(workCtx, "harness.round", "", "", telemetry.Fields{"round": round})
+			}
+			call := state.pending[0]
+			if err := ctx.Err(); err != nil {
+				return result, telemetry.At(err, "tool", "other")
+			}
+			function, found := registry[call.Name]
+			kind := toolKind(function)
+			toolCtx, toolPhase := telemetry.Begin(roundCtx, "tool.call", "tool", "tool", telemetry.Fields{
+				"round": round, "call_id": call.CallID, "tool_kind": kind, "tool": call.Name, "server": function.Server,
+				"arguments": telemetry.Payload(call.Arguments),
+			})
+			toolStep := Step{Round: round, Kind: StepToolCall, Server: function.Server, Tool: call.Name, CallID: call.CallID}
+			if found {
+				toolStep.ToolKind = kind
+			}
+			toolErr := steps.budget.Pre(toolCtx, toolStep)
+			toolStep = steps.begin(toolCtx, toolStep, call)
+			event := toolStartEvent(toolStep)
+			var output string
+			if !found {
+				toolErr = errors.New("unknown tool")
+			} else if toolErr == nil {
+				output, toolErr = invokeTool(toolCtx, function, kind, call.Arguments, event, record, func() error {
+					return steps.budget.Pre(toolCtx, toolStep)
+				})
+				if ctx.Err() == nil && errors.Is(context.Cause(workCtx), budget.ErrTime) && errors.Is(toolErr, context.DeadlineExceeded) {
+					toolErr = budget.ErrTime
+				}
+			}
+			steps.end(toolCtx, toolStep, output, toolErr)
+			event.Type, event.Status = "tool.finished", "completed"
+			if toolErr != nil {
+				event.Status = "failed"
+				message, err := json.Marshal(map[string]string{"error": toolErr.Error()})
+				if err != nil {
+					toolPhase.End(telemetry.At(err, "tool", "other"), nil)
+					return result, err
+				}
+				output = string(message)
+			}
+			if err := ctx.Err(); err != nil {
+				event.Status = eventStatus(err)
+				record(event)
+				err = telemetry.At(err, "tool", "other")
+				toolPhase.End(err, telemetry.Fields{"output": telemetry.Payload(output)})
+				return result, err
+			}
+			toolPhase.End(telemetry.At(toolErr, "tool", "other"), telemetry.Fields{"output": telemetry.Payload(output)})
+			record(event)
+			result.ToolCalls = append(result.ToolCalls, ToolCall{Server: function.Server, Name: call.Name, Status: event.Status, MCP: function.MCP})
+			request.Input = append(request.Input, responses.FunctionCallOutput{
+				Type:   "function_call_output",
+				CallID: call.CallID,
+				Output: output,
+			})
+			state.pending = state.pending[1:]
+			if len(state.pending) > 0 {
+				continue
+			}
+			if refresh != nil && workCtx.Err() == nil {
+				next, err := refresh(roundCtx, &request)
+				if err != nil {
+					if ctx.Err() != nil {
+						return result, telemetry.At(ctx.Err(), "refresh", "other")
+					}
+					record(Event{Round: round, Type: "tools.refresh_failed", Status: "failed"})
+					notice := " The saved MCP settings could not be activated in this run. Use the currently listed tools."
+					if !strings.Contains(request.Instructions, notice) {
+						request.Instructions += notice
+					}
+				} else if next != nil {
+					register(next)
+					record(Event{Round: round, Type: "tools.refreshed", Status: "completed"})
+				}
+			}
+			roundPhase.End(nil, nil)
+			roundPhase = nil
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return result, telemetry.At(err, "model", "model_error")
 		}
-		planned, webCalls, finalReason := planBudgetRequest(workCtx, request, registry, round, finalize)
+		planned, webCalls, finalReason := planBudgetRequest(workCtx, request, registry, round, state.finalize)
 		activeCtx := workCtx
 		if finalReason != "" {
 			activeCtx = ctx
 		}
-		var roundCtx context.Context
 		roundCtx, roundPhase = telemetry.Begin(activeCtx, "harness.round", "", "", telemetry.Fields{"round": round})
 		modelStep := Step{Round: round, Kind: StepModelRequest, FinalReason: finalReason, WebSearchLimit: webCalls}
 		if err := steps.budget.Pre(roundCtx, modelStep); err != nil {
 			if ctx.Err() == nil && errors.Is(context.Cause(workCtx), budget.ErrTime) {
 				roundPhase.End(nil, nil)
 				roundPhase = nil
-				round--
 				continue
 			}
 			return result, telemetry.At(err, "model", "model_error")
@@ -319,15 +418,15 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 			if strings.TrimSpace(item.CallID) == "" || (item.Status != "" && item.Status != "completed") {
 				return result, telemetry.At(errors.New("model returned an incomplete function call"), "model", "model_error")
 			}
-			if seenCalls[item.CallID] {
+			if state.seenCalls[item.CallID] {
 				return result, telemetry.At(fmt.Errorf("model repeated function call ID %q", item.CallID), "model", "model_error")
 			}
-			seenCalls[item.CallID] = true
+			state.seenCalls[item.CallID] = true
 			calls = append(calls, item)
 		}
 		if len(calls) == 0 {
 			if ledger != nil && finalReason == "" && response.Text() == "" {
-				finalize = "no_answer"
+				state.finalize = "no_answer"
 				for _, item := range response.Output {
 					request.Input = append(request.Input, item.Raw)
 				}
@@ -335,6 +434,7 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 				roundPhase = nil
 				continue
 			}
+			state.done = true
 			return result, nil
 		}
 		if len(registry) == 0 || finalReason != "" {
@@ -347,79 +447,7 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 		for _, item := range response.Output {
 			request.Input = append(request.Input, item.Raw)
 		}
-		for _, call := range calls {
-			if err := ctx.Err(); err != nil {
-				return result, telemetry.At(err, "tool", "other")
-			}
-			function, found := registry[call.Name]
-			kind := toolKind(function)
-			toolCtx, toolPhase := telemetry.Begin(roundCtx, "tool.call", "tool", "tool", telemetry.Fields{
-				"round": round, "call_id": call.CallID, "tool_kind": kind, "tool": call.Name, "server": function.Server,
-				"arguments": telemetry.Payload(call.Arguments),
-			})
-			toolStep := Step{Round: round, Kind: StepToolCall, Server: function.Server, Tool: call.Name, CallID: call.CallID}
-			if found {
-				toolStep.ToolKind = kind
-			}
-			toolErr := steps.budget.Pre(toolCtx, toolStep)
-			toolStep = steps.begin(toolCtx, toolStep, call)
-			event := toolStartEvent(toolStep)
-			var output string
-			if !found {
-				toolErr = errors.New("unknown tool")
-			} else if toolErr == nil {
-				output, toolErr = invokeTool(toolCtx, function, kind, call.Arguments, event, record, func() error {
-					return steps.budget.Pre(toolCtx, toolStep)
-				})
-				if ctx.Err() == nil && errors.Is(context.Cause(workCtx), budget.ErrTime) && errors.Is(toolErr, context.DeadlineExceeded) {
-					toolErr = budget.ErrTime
-				}
-			}
-			steps.end(toolCtx, toolStep, output, toolErr)
-			event.Type, event.Status = "tool.finished", "completed"
-			if toolErr != nil {
-				event.Status = "failed"
-				message, err := json.Marshal(map[string]string{"error": toolErr.Error()})
-				if err != nil {
-					toolPhase.End(telemetry.At(err, "tool", "other"), nil)
-					return result, err
-				}
-				output = string(message)
-			}
-			if err := ctx.Err(); err != nil {
-				event.Status = eventStatus(err)
-				record(event)
-				err = telemetry.At(err, "tool", "other")
-				toolPhase.End(err, telemetry.Fields{"output": telemetry.Payload(output)})
-				return result, err
-			}
-			toolPhase.End(telemetry.At(toolErr, "tool", "other"), telemetry.Fields{"output": telemetry.Payload(output)})
-			record(event)
-			result.ToolCalls = append(result.ToolCalls, ToolCall{Server: function.Server, Name: call.Name, Status: event.Status, MCP: function.MCP})
-			request.Input = append(request.Input, responses.FunctionCallOutput{
-				Type:   "function_call_output",
-				CallID: call.CallID,
-				Output: output,
-			})
-		}
-		if refresh != nil && workCtx.Err() == nil {
-			next, err := refresh(roundCtx, &request)
-			if err != nil {
-				if ctx.Err() != nil {
-					return result, telemetry.At(ctx.Err(), "refresh", "other")
-				}
-				record(Event{Round: round, Type: "tools.refresh_failed", Status: "failed"})
-				notice := " The saved MCP settings could not be activated in this run. Use the currently listed tools."
-				if !strings.Contains(request.Instructions, notice) {
-					request.Instructions += notice
-				}
-			} else if next != nil {
-				register(next)
-				record(Event{Round: round, Type: "tools.refreshed", Status: "completed"})
-			}
-		}
-		roundPhase.End(nil, nil)
-		roundPhase = nil
+		state.pending = calls
 	}
 }
 

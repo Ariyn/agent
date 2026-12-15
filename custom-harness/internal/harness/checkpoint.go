@@ -1,0 +1,114 @@
+package harness
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"custom-harness/internal/budget"
+	"custom-harness/internal/responses"
+	"custom-harness/internal/telemetry"
+)
+
+// executionState is owned by the loop while running and by the checkpoint
+// while paused. No live clients, functions or contexts belong to it.
+type executionState struct {
+	runID             string
+	eventSeq, stepSeq int
+	request           responses.Request
+	pending           []responses.OutputItem
+	seenCalls         map[string]bool
+	finalize          string
+	result            Result
+	done              bool
+}
+
+type checkpoint struct {
+	state    executionState
+	budget   budget.Snapshot
+	deadline time.Time
+}
+
+// MemoryJob keeps one continuation and a fixed set of runtime bindings.
+// Keep tool resources open through the last Run. A failed run is terminal.
+type MemoryJob struct {
+	running   atomic.Bool
+	mu        sync.Mutex
+	saved     checkpoint
+	respond   Respond
+	functions []Function
+	emit      func(Event)
+	hooks     []StepHook
+	failed    error
+}
+
+func NewMemoryJob(request responses.Request, respond Respond, functions []Function, emit func(Event), hooks ...StepHook) (*MemoryJob, error) {
+	// Preserve typed tool definitions for planning, but own the initial input bytes.
+	input := slices.Clone(request.Input)
+	for i, v := range input {
+		data, err := json.Marshal(v)
+		if err != nil {
+			return nil, err
+		}
+		input[i] = json.RawMessage(data)
+	}
+	request.Input = input
+	request.Include = slices.Clone(request.Include)
+	request.Tools = slices.Clone(request.Tools)
+	for i, v := range request.Tools {
+		if tool, ok := v.(responses.FunctionTool); ok {
+			tool.Parameters = slices.Clone(tool.Parameters)
+			request.Tools[i] = tool
+		}
+	}
+	return &MemoryJob{saved: checkpoint{state: executionState{request: request}}, respond: respond, functions: slices.Clone(functions), emit: emit, hooks: slices.Clone(hooks)}, nil
+}
+
+// Run executes up to maxSteps more steps (zero means through completion).
+// A pause returns an empty result, done=false and no error.
+func (j *MemoryJob) Run(ctx context.Context, maxSteps int) (Result, bool, error) {
+	if !j.running.CompareAndSwap(false, true) {
+		return Result{}, false, errors.New("job already running")
+	}
+	defer j.running.Store(false)
+	if maxSteps < 0 {
+		return Result{}, false, errors.New("negative step limit")
+	}
+	c := &j.saved
+	if c.state.done || j.failed != nil {
+		return c.state.result, c.state.done, j.failed
+	}
+	if c.state.runID == "" {
+		c.deadline, _ = ctx.Deadline()
+	} else {
+		if job := telemetry.FromContext(ctx); job != nil && job.ID != c.state.runID {
+			return Result{}, false, errors.New("checkpoint job ID mismatch")
+		}
+		ctx = c.budget.Restore(ctx)
+		if !c.deadline.IsZero() {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithDeadline(ctx, c.deadline)
+			defer cancel()
+		}
+	}
+	result, err := runLoop(ctx, &c.state, maxSteps, j.respond, j.functions, j.emit, nil, j.hooks)
+	j.mu.Lock()
+	c.budget = budget.From(ctx).Snapshot()
+	j.mu.Unlock()
+	j.failed = err
+	if !c.state.done && err == nil {
+		return Result{}, false, nil
+	}
+	return result, c.state.done, err
+}
+
+// Budget returns the last saved balance between Run calls.
+func (j *MemoryJob) Budget() budget.Summary {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.saved.budget.Summary()
+}
