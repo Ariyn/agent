@@ -64,3 +64,44 @@ func TestStepHooks(t *testing.T) {
 		t.Fatalf("unexpected results: %+v", posts)
 	}
 }
+
+func TestDefaultObservationWithAndWithoutCustomHooks(t *testing.T) {
+	for _, custom := range []bool{false, true} {
+		var hooks []StepHook
+		if custom {
+			hooks = append(hooks, StepHook{Post: func(_ context.Context, s Step) {
+				if s.Usage != nil {
+					s.Usage.InputTokens = 999
+				}
+			}})
+		}
+		var u responses.Usage
+		u.InputTokens, u.OutputTokens = 5, 3
+		u.InputTokensDetails.CachedTokens = 2
+		u.InputTokensDetails.CacheWriteTokens = 1
+		u.OutputTokensDetails.ReasoningTokens = 1
+		respond := func(_ context.Context, req responses.Request, _ func(responses.StreamEvent)) (responses.Response, error) {
+			resp := responses.Response{Status: "completed", Usage: &u}
+			if len(req.Input) == 0 {
+				resp.Output = []responses.OutputItem{{Type: "function_call", Name: "read", CallID: "c", Arguments: "{}"}}
+			} else {
+				resp.Status = "incomplete"
+			}
+			return resp, nil
+		}
+		tool := Function{Definition: responses.FunctionTool{Name: "read"}, Server: "local", Call: func(context.Context, string) (string, error) { return "ok", nil }}
+		var starts []Event
+		result, err := Run(t.Context(), responses.Request{}, respond, []Function{tool}, func(e Event) {
+			if e.Type == "tool.started" {
+				starts = append(starts, e)
+			}
+		}, hooks...)
+		if err == nil || len(starts) != 1 || starts[0].Tool != "read" || starts[0].CallID != "c" || starts[0].Server != "local" || starts[0].Round != 1 {
+			t.Fatalf("custom=%t: %v, events %+v", custom, err, starts)
+		}
+		got := result.Usage
+		if !result.HasUsage || got.InputTokens != 10 || got.OutputTokens != 6 || got.InputTokensDetails.CachedTokens != 4 || got.InputTokensDetails.CacheWriteTokens != 2 || got.OutputTokensDetails.ReasoningTokens != 2 || u.InputTokens != 5 {
+			t.Fatalf("custom=%t: usage %+v, original %+v", custom, got, u)
+		}
+	}
+}

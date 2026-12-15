@@ -18,15 +18,18 @@ const (
 // Step is a snapshot of one model request or logical tool call (including retries).
 // Input and Output may contain sensitive, unredacted data.
 type Step struct {
-	RunID         string          `json:"run_id"`
-	Seq           int             `json:"seq"`
-	Round         int             `json:"round"`
-	Kind          StepKind        `json:"kind"`
-	Server        string          `json:"server,omitempty"`
-	Input         json.RawMessage `json:"input,omitempty"`
-	Output        json.RawMessage `json:"output,omitempty"`
-	Error         string          `json:"error,omitempty"`
-	SnapshotError string          `json:"snapshot_error,omitempty"`
+	RunID         string           `json:"run_id"`
+	Seq           int              `json:"seq"`
+	Round         int              `json:"round"`
+	Kind          StepKind         `json:"kind"`
+	Tool          string           `json:"tool,omitempty"`
+	CallID        string           `json:"call_id,omitempty"`
+	Usage         *responses.Usage `json:"usage,omitempty"`
+	Server        string           `json:"server,omitempty"`
+	Input         json.RawMessage  `json:"input,omitempty"`
+	Output        json.RawMessage  `json:"output,omitempty"`
+	Error         string           `json:"error,omitempty"`
+	SnapshotError string           `json:"snapshot_error,omitempty"`
 }
 
 // StepHook observes execution synchronously in registration order.
@@ -37,17 +40,24 @@ type StepHook struct {
 }
 
 type stepHooks struct {
-	runID string
-	seq   int
-	hooks []StepHook
+	runID    string
+	seq      int
+	defaults StepHook
+	hooks    []StepHook
 }
 
 func (h *stepHooks) begin(ctx context.Context, round int, kind StepKind, server string, input any) Step {
-	if len(h.hooks) == 0 {
-		return Step{}
-	}
 	h.seq++
 	s := Step{RunID: h.runID, Seq: h.seq, Round: round, Kind: kind, Server: server}
+	if call, ok := input.(responses.OutputItem); ok {
+		s.Tool, s.CallID = call.Name, call.CallID
+	}
+	// Built-in observers only need metadata. Avoid encoding the full conversation
+	// unless a caller explicitly registers a snapshot hook.
+	h.defaults.Pre(ctx, s)
+	if len(h.hooks) == 0 {
+		return s
+	}
 	s.Input = s.snapshot(input)
 	for _, hook := range h.hooks {
 		if hook.Pre != nil {
@@ -58,13 +68,17 @@ func (h *stepHooks) begin(ctx context.Context, round int, kind StepKind, server 
 }
 
 func (h *stepHooks) end(ctx context.Context, s Step, output any, err error) {
+	if response, ok := output.(responses.Response); ok {
+		s.Usage = response.Usage
+	}
+	if err != nil {
+		s.Error = err.Error()
+	}
+	h.defaults.Post(ctx, s)
 	if len(h.hooks) == 0 {
 		return
 	}
 	s.Output = s.snapshot(output)
-	if err != nil {
-		s.Error = err.Error()
-	}
 	for _, hook := range h.hooks {
 		if hook.Post != nil {
 			hook.Post(ctx, s.clone())
@@ -73,6 +87,10 @@ func (h *stepHooks) end(ctx context.Context, s Step, output any, err error) {
 }
 
 func (s Step) clone() Step {
+	if s.Usage != nil {
+		usage := *s.Usage
+		s.Usage = &usage
+	}
 	s.Input = bytes.Clone(s.Input)
 	s.Output = bytes.Clone(s.Output)
 	return s

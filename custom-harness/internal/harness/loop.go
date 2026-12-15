@@ -110,13 +110,13 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 	} else {
 		runID = job.ID
 	}
-	steps := stepHooks{runID: runID, hooks: hooks}
 	seq := 0
 	record := func(event Event) {
 		seq++
 		event.RunID, event.Seq = runID, seq
 		emit(event)
 	}
+	steps := stepHooks{runID: runID, defaults: observationHook(&result, record), hooks: hooks}
 	record(Event{Type: "run.started"})
 	defer func() {
 		record(Event{Type: "run.finished", Status: eventStatus(err)})
@@ -159,7 +159,6 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 			start.ToolNames = names
 		}
 		record(start)
-		job.ModelStarted()
 		modelCtx, modelPhase := telemetry.Begin(roundCtx, "model.request", "model", "model", telemetry.Fields{
 			"round": round, "model": request.Model, "tool_names": names, "input_items": len(request.Input),
 			"instructions": telemetry.Payload(planned.Instructions),
@@ -262,13 +261,6 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 		steps.end(modelCtx, modelStep, response, modelErr)
 		modelFields := telemetry.Fields{"request_id": response.RequestID, "response_id": response.ID, "response_status": response.Status}
 		if response.Usage != nil {
-			result.HasUsage = true
-			result.Usage.InputTokens += response.Usage.InputTokens
-			result.Usage.OutputTokens += response.Usage.OutputTokens
-			result.Usage.InputTokensDetails.CachedTokens += response.Usage.InputTokensDetails.CachedTokens
-			result.Usage.InputTokensDetails.CacheWriteTokens += response.Usage.InputTokensDetails.CacheWriteTokens
-			result.Usage.OutputTokensDetails.ReasoningTokens += response.Usage.OutputTokensDetails.ReasoningTokens
-			job.Usage(modelCtx, response.Usage.InputTokens, response.Usage.OutputTokens, response.Usage.InputTokensDetails.CachedTokens)
 			modelFields["input_tokens"] = response.Usage.InputTokens
 			modelFields["output_tokens"] = response.Usage.OutputTokens
 			modelFields["cached_input_tokens"] = response.Usage.InputTokensDetails.CachedTokens
@@ -368,9 +360,8 @@ func RunWithToolRefresh(ctx context.Context, request responses.Request, respond 
 				"round": round, "call_id": call.CallID, "tool_kind": kind, "tool": call.Name, "server": function.Server,
 				"arguments": telemetry.Payload(call.Arguments),
 			})
-			event := Event{Round: round, Type: "tool.started", Tool: call.Name, CallID: call.CallID, Server: function.Server}
-			record(event)
 			toolStep := steps.begin(toolCtx, round, StepToolCall, function.Server, call)
+			event := toolStartEvent(toolStep)
 			output, toolErr := "", errors.New("unknown tool")
 			if found {
 				output, toolErr = invokeTool(toolCtx, function, kind, call.Arguments, event, record)
