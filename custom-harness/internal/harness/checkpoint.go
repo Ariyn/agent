@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -40,6 +41,7 @@ type MemoryJob struct {
 	running   atomic.Bool
 	mu        sync.Mutex
 	saved     Checkpoint
+	store     CheckpointStore
 	respond   Respond
 	functions []Function
 	emit      func(Event)
@@ -48,6 +50,12 @@ type MemoryJob struct {
 }
 
 func NewMemoryJob(request responses.Request, respond Respond, functions []Function, emit func(Event), hooks ...StepHook) (*MemoryJob, error) {
+	return NewJob(nil, request, respond, functions, emit, hooks...)
+}
+
+// NewJob synchronously saves each applied step when store is non-nil.
+// The caller owns the store and must keep it open until execution ends.
+func NewJob(store CheckpointStore, request responses.Request, respond Respond, functions []Function, emit func(Event), hooks ...StepHook) (*MemoryJob, error) {
 	// Preserve typed tool definitions for planning, but own the initial input bytes.
 	input := slices.Clone(request.Input)
 	for i, v := range input {
@@ -66,7 +74,7 @@ func NewMemoryJob(request responses.Request, respond Respond, functions []Functi
 			request.Tools[i] = tool
 		}
 	}
-	return &MemoryJob{saved: Checkpoint{state: executionState{request: request}}, respond: respond, functions: slices.Clone(functions), emit: emit, hooks: slices.Clone(hooks)}, nil
+	return &MemoryJob{store: store, saved: Checkpoint{state: executionState{request: request}}, respond: respond, functions: slices.Clone(functions), emit: emit, hooks: slices.Clone(hooks)}, nil
 }
 
 // Run executes up to maxSteps more steps (zero means through completion).
@@ -96,7 +104,20 @@ func (j *MemoryJob) Run(ctx context.Context, maxSteps int) (Result, bool, error)
 			defer cancel()
 		}
 	}
-	result, err := runLoop(ctx, &c.state, maxSteps, j.respond, j.functions, j.emit, nil, j.hooks)
+	var save func(executionState) error
+	if j.store != nil {
+		save = func(state executionState) error {
+			snapshot, err := (Checkpoint{state: state, deadline: c.deadline, budget: budget.From(ctx).Snapshot()}).detached()
+			if err == nil {
+				err = j.store.Save(ctx, snapshot)
+			}
+			if err != nil {
+				return fmt.Errorf("save checkpoint after step %d: %w", state.stepSeq, err)
+			}
+			return nil
+		}
+	}
+	result, err := runLoop(ctx, &c.state, maxSteps, j.respond, j.functions, j.emit, nil, j.hooks, save)
 	j.mu.Lock()
 	c.budget = budget.From(ctx).Snapshot()
 	j.mu.Unlock()

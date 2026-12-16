@@ -92,10 +92,10 @@ func Run(ctx context.Context, request responses.Request, respond Respond, functi
 type RefreshTools func(context.Context, *responses.Request) ([]Function, error)
 
 func RunWithToolRefresh(ctx context.Context, request responses.Request, respond Respond, functions []Function, emit func(Event), refresh RefreshTools, hooks ...StepHook) (result Result, err error) {
-	return runLoop(ctx, &executionState{request: request}, 0, respond, functions, emit, refresh, hooks)
+	return runLoop(ctx, &executionState{request: request}, 0, respond, functions, emit, refresh, hooks, nil)
 }
 
-func runLoop(ctx context.Context, state *executionState, maxSteps int, respond Respond, functions []Function, emit func(Event), refresh RefreshTools, hooks []StepHook) (result Result, err error) {
+func runLoop(ctx context.Context, state *executionState, maxSteps int, respond Respond, functions []Function, emit func(Event), refresh RefreshTools, hooks []StepHook, save func(executionState) error) (result Result, err error) {
 	request, result := state.request, state.result
 	registry := make(map[string]Function, len(functions))
 	register := func(functions []Function) {
@@ -140,8 +140,25 @@ func runLoop(ctx context.Context, state *executionState, maxSteps int, respond R
 	var roundPhase *telemetry.Phase
 	var roundCtx context.Context
 	defer func() { roundPhase.End(err, nil) }()
+	savedSeq := state.stepSeq
 	for {
-		if maxSteps > 0 && steps.seq-state.stepSeq >= maxSteps {
+		// Only a fully applied step reaches this boundary. Budget replanning
+		// can revisit it without having executed another step.
+		stop := state.done || (maxSteps > 0 && steps.seq-state.stepSeq >= maxSteps)
+		if save != nil && steps.seq > savedSeq {
+			next := *state
+			next.request, next.result, next.stepSeq = request, result, steps.seq
+			if stop {
+				// Reserve the deferred run.paused/run.finished event number.
+				next.eventSeq++
+			}
+			if err := save(next); err != nil {
+				state.done = false
+				return result, err
+			}
+			savedSeq = steps.seq
+		}
+		if stop {
 			return result, nil
 		}
 		round := result.FinalRound + 1
@@ -435,7 +452,7 @@ func runLoop(ctx context.Context, state *executionState, maxSteps int, respond R
 				continue
 			}
 			state.done = true
-			return result, nil
+			continue
 		}
 		if len(registry) == 0 || finalReason != "" {
 			return result, telemetry.At(errors.New("model requested a function call with local tools disabled"), "model", "model_error")

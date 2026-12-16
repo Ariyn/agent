@@ -36,7 +36,12 @@ func (j *MemoryJob) Checkpoint() (Checkpoint, error) {
 	if j.failed != nil {
 		return Checkpoint{}, fmt.Errorf("failed job: %w", j.failed)
 	}
-	data, err := j.saved.MarshalBinary()
+	return j.saved.detached()
+}
+
+// A store may retain the checkpoint after the next step mutates the job.
+func (c Checkpoint) detached() (Checkpoint, error) {
+	data, err := c.MarshalBinary()
 	if err != nil {
 		return Checkpoint{}, err
 	}

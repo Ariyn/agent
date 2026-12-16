@@ -112,3 +112,47 @@ func TestFileCheckpoint(t *testing.T) {
 		t.Fatal("accepted unknown schema")
 	}
 }
+
+func TestAutomaticSaveAcrossPause(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "automatic.db")
+	store, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	req := responses.Request{}
+	tool := harness.Function{Definition: responses.FunctionTool{Type: "function", Name: "read"}, Call: func(context.Context, string) (string, error) { return "saved", nil }}
+	harness.ConfigureFunctions(&req, []harness.Function{tool})
+	respond := func(_ context.Context, r responses.Request, _ func(responses.StreamEvent)) (responses.Response, error) {
+		raw := `{"status":"completed","output":[{"type":"function_call","name":"read","call_id":"a","arguments":"{}"}]}`
+		if len(r.Input) > 0 {
+			raw = `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"done"}]}]}`
+		}
+		var response responses.Response
+		err := json.Unmarshal([]byte(raw), &response)
+		return response, err
+	}
+	var id string
+	job, err := harness.NewJob(store, req, respond, []harness.Function{tool}, func(e harness.Event) { id = e.RunID })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, limit := range []int{2, 0} {
+		_, done, err := job.Run(ctx, limit)
+		if err != nil || done != (limit == 0) {
+			t.Fatal(done, err)
+		}
+		saved, err := store.Load(ctx, id)
+		if err != nil || saved.Done() != done || saved.StepSeq() != map[int]int{2: 2, 0: 3}[limit] {
+			t.Fatal(saved, err)
+		}
+		manual, err := job.Checkpoint()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Save(ctx, manual); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
