@@ -81,11 +81,13 @@ type Usage struct {
 
 type Summary struct {
 	Limit               int              `json:"limit"`
+	ConsumedCredits     int              `json:"consumed_credits"`
 	Spent               int              `json:"spent"`
 	Remaining           int              `json:"remaining"`
 	FinalAnswerReserved int              `json:"final_answer_reserved"`
 	FinalAnswerSeconds  int              `json:"final_answer_seconds"`
 	FinalAnswerReason   string           `json:"final_answer_reason,omitempty"`
+	UnconfirmedCredits  int              `json:"unconfirmed_credits,omitempty"`
 	WebCallsUnconfirmed int              `json:"web_calls_charged_unconfirmed,omitempty"`
 	WebCallsOverLimit   int              `json:"web_calls_over_limit,omitempty"`
 	Actions             map[string]Usage `json:"actions"`
@@ -130,11 +132,22 @@ func (l *Ledger) Exploration(ctx context.Context) (context.Context, context.Canc
 
 func (l *Ledger) Weight(action string) int { return l.config.Weights[action] }
 
+// Interrupted searches consume the full reservation for the rest of the job.
+// Only confirmed attempts contribute to spent and per-action usage.
+func (l *Ledger) consumed() int {
+	return l.spent + l.unconfirmed*l.Weight(WebSearch)
+}
+
+// remaining includes the final answer allowance.
+func (l *Ledger) remaining() int {
+	return l.config.Credits - l.consumed()
+}
+
 func (l *Ledger) Available() int {
 	if l.overLimit > 0 {
 		return 0
 	}
-	return l.config.Credits - l.spent - l.Weight(ModelRequest) - l.webReserve
+	return l.remaining() - l.Weight(ModelRequest) - l.webReserve
 }
 
 func (l *Ledger) WebOverrun() bool { return l.overLimit > 0 }
@@ -167,7 +180,7 @@ func Spend(ctx context.Context, action string) error {
 func (l *Ledger) StartFinal(ctx context.Context, reason string) {
 	l.finalReason = reason
 	l.charge(ctx, ModelRequest, 1)
-	log(ctx, "budget.final_answer", reason, l.Weight(ModelRequest), l.config.Credits-l.spent)
+	log(ctx, "budget.final_answer", reason, l.Weight(ModelRequest), l.remaining())
 }
 
 func (l *Ledger) ReserveWeb(ctx context.Context, calls int) {
@@ -181,9 +194,9 @@ func (l *Ledger) SettleWeb(ctx context.Context, observed int, complete bool) {
 	reserved := l.webReserve / l.Weight(WebSearch)
 	l.webReserve = 0
 	charged := min(observed, reserved)
-	if !complete {
+	if !complete && reserved > charged {
 		l.unconfirmed += reserved - charged
-		charged = reserved
+		log(ctx, "budget.unconfirmed", WebSearch, (reserved-charged)*l.Weight(WebSearch), l.remaining())
 	}
 	if charged > 0 {
 		l.charge(ctx, WebSearch, charged)
@@ -199,12 +212,14 @@ func (l *Ledger) charge(ctx context.Context, action string, count int) {
 	l.spent += credits
 	usage := l.actions[action]
 	l.actions[action] = Usage{Count: usage.Count + count, Credits: usage.Credits + credits}
-	log(ctx, "budget.charged", action, credits, l.config.Credits-l.spent-l.webReserve)
+	log(ctx, "budget.charged", action, credits, l.remaining()-l.webReserve)
 }
 
 func (l *Ledger) Summary() Summary {
 	return Summary{
-		Limit: l.config.Credits, Spent: l.spent, Remaining: l.config.Credits - l.spent,
+		Limit: l.config.Credits, ConsumedCredits: l.consumed(),
+		Spent: l.spent, Remaining: l.remaining(),
+		UnconfirmedCredits:  l.unconfirmed * l.Weight(WebSearch),
 		FinalAnswerReserved: l.Weight(ModelRequest), FinalAnswerSeconds: l.config.FinalAnswerSeconds,
 		FinalAnswerReason: l.finalReason, WebCallsUnconfirmed: l.unconfirmed, WebCallsOverLimit: l.overLimit, Actions: l.actions,
 	}

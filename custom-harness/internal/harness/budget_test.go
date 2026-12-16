@@ -109,7 +109,8 @@ func TestBudgetStopsExplorationEarlyAndRetainsFinalDeadline(t *testing.T) {
 		t.Fatalf("answer %q, error %v", result.Response.Text(), err)
 	}
 	summary := ledger.Summary()
-	if summary.FinalAnswerReason != "time" || summary.WebCallsUnconfirmed != 2 || summary.Remaining != 0 {
+	if summary.FinalAnswerReason != "time" || summary.WebCallsUnconfirmed != 2 || summary.Remaining != 0 ||
+		summary.Spent != 24 || summary.UnconfirmedCredits != 6 || summary.Actions[budget.WebSearch].Count != 0 {
 		t.Fatalf("budget = %+v", summary)
 	}
 }
