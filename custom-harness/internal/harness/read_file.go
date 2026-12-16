@@ -17,6 +17,7 @@ const maxFileBytes = 64 * 1024
 
 func ReadFile(workspace *os.Root) Function {
 	return Function{
+		Recover: func(context.Context, Step) (Recovery, error) { return Recovery{Action: Retry}, nil },
 		Definition: responses.FunctionTool{
 			Type:        "function",
 			Name:        "read_file",

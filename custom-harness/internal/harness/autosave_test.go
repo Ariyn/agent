@@ -19,6 +19,9 @@ type recordingStore struct {
 }
 
 func (s *recordingStore) Save(_ context.Context, c Checkpoint) error {
+	if c.InFlight() != nil {
+		return nil
+	}
 	if c.StepSeq() == s.failAt {
 		return ErrCheckpointConflict
 	}

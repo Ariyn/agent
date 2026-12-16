@@ -19,6 +19,8 @@ import (
 // executionState is owned by the loop while running and by the checkpoint
 // while paused. No live clients, functions or contexts belong to it.
 type executionState struct {
+	revision          int
+	inFlight          *Step
 	runID             string
 	bindings          string
 	workspace         string
@@ -50,6 +52,7 @@ type MemoryJob struct {
 	emit      func(Event)
 	hooks     []StepHook
 	failed    error
+	decision  *Recovery
 }
 
 func NewMemoryJob(request responses.Request, respond Respond, functions []Function, emit func(Event), hooks ...StepHook) (*MemoryJob, error) {
@@ -125,10 +128,25 @@ func (j *MemoryJob) Run(ctx context.Context, maxSteps int) (Result, bool, error)
 			defer cancel()
 		}
 	}
+	var recovery Recovery
+	if c.state.inFlight != nil {
+		if err := ctx.Err(); err != nil {
+			return Result{}, false, err
+		}
+		var err error
+		recovery, err = j.recoverStep(ctx)
+		if err != nil {
+			return Result{}, false, err
+		}
+	}
 	var save func(executionState) error
 	if j.store != nil {
 		save = func(state executionState) error {
-			snapshot, err := (Checkpoint{state: state, deadline: c.deadline, budget: budget.From(ctx).Snapshot()}).detached()
+			balances := budget.From(ctx).Snapshot()
+			if state.inFlight != nil && state.inFlight.Kind == StepModelRequest {
+				balances = balances.Interrupted()
+			}
+			snapshot, err := (Checkpoint{state: state, deadline: c.deadline, budget: balances}).detached()
 			if err == nil {
 				err = j.store.Save(ctx, snapshot)
 			}
@@ -138,7 +156,7 @@ func (j *MemoryJob) Run(ctx context.Context, maxSteps int) (Result, bool, error)
 			return nil
 		}
 	}
-	result, err := runLoop(ctx, &c.state, maxSteps, j.respond, j.functions, j.emit, nil, j.hooks, save)
+	result, err := runLoop(ctx, &c.state, maxSteps, j.respond, j.functions, j.emit, nil, j.hooks, save, recovery)
 	j.mu.Lock()
 	c.budget = budget.From(ctx).Snapshot()
 	j.mu.Unlock()

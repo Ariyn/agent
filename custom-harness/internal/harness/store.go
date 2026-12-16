@@ -51,7 +51,9 @@ func (c Checkpoint) detached() (Checkpoint, error) {
 	return DecodeCheckpoint(data)
 }
 
-type checkpointV1 struct {
+type checkpointData struct {
+	Revision          int
+	InFlight          *Step  `json:",omitempty"`
 	Workspace         string `json:",omitempty"`
 	Version           int
 	JobID             string
@@ -78,8 +80,8 @@ func (c Checkpoint) MarshalBinary() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	v := checkpointV1{
-		Workspace: s.workspace, Version: 1, JobID: s.runID, Bindings: s.bindings, StepSeq: s.stepSeq, EventSeq: s.eventSeq,
+	v := checkpointData{
+		Workspace: s.workspace, Version: 2, Revision: c.Revision(), InFlight: s.inFlight, JobID: s.runID, Bindings: s.bindings, StepSeq: s.stepSeq, EventSeq: s.eventSeq,
 		Deadline: c.deadline, Request: req, Seen: s.seenCalls, Finalize: s.finalize,
 		Result: s.result, RequestID: s.result.Response.RequestID,
 		RawResponse: s.result.Response.Raw, Budget: c.budget, Done: s.done,
@@ -102,11 +104,13 @@ func (c Checkpoint) MarshalBinary() ([]byte, error) {
 }
 
 func DecodeCheckpoint(data []byte) (Checkpoint, error) {
-	var v checkpointV1
+	var v checkpointData
 	if err := json.Unmarshal(data, &v); err != nil {
 		return Checkpoint{}, fmt.Errorf("decode checkpoint: %w", err)
 	}
-	if v.Version != 1 {
+	if v.Version == 1 && v.InFlight == nil {
+		v.Revision = v.StepSeq
+	} else if v.Version != 2 || v.Revision < v.StepSeq {
 		return Checkpoint{}, fmt.Errorf("unsupported checkpoint version %d", v.Version)
 	}
 	if v.JobID == "" || v.StepSeq < 1 || v.EventSeq < 1 || v.Seen == nil || v.Result.FinalRound < 1 || v.Result.FinalRound > v.StepSeq || (v.Done && len(v.Pending) > 0) {
@@ -117,7 +121,7 @@ func DecodeCheckpoint(data []byte) (Checkpoint, error) {
 		return Checkpoint{}, err
 	}
 	s := executionState{
-		workspace: v.Workspace, runID: v.JobID, bindings: v.Bindings, stepSeq: v.StepSeq, eventSeq: v.EventSeq, request: req,
+		revision: v.Revision, inFlight: v.InFlight, workspace: v.Workspace, runID: v.JobID, bindings: v.Bindings, stepSeq: v.StepSeq, eventSeq: v.EventSeq, request: req,
 		seenCalls: v.Seen, finalize: v.Finalize, result: v.Result, done: v.Done,
 	}
 	s.result.Response.RequestID = v.RequestID
@@ -141,6 +145,23 @@ func DecodeCheckpoint(data []byte) (Checkpoint, error) {
 		}
 		pendingIDs[item.CallID] = true
 		s.pending = append(s.pending, item)
+	}
+	if f := s.inFlight; f != nil {
+		if s.done || f.Seq != s.stepSeq || f.RunID != s.runID || f.Round != s.result.FinalRound || len(f.Input) == 0 || f.SnapshotError != "" {
+			return Checkpoint{}, errors.New("invalid in-flight step")
+		}
+		switch f.Kind {
+		case StepToolCall:
+			if len(s.pending) == 0 || s.pending[0].CallID != f.CallID || s.pending[0].Name != f.Tool || !sameCall(f.Input, s.pending[0]) {
+				return Checkpoint{}, errors.New("invalid in-flight tool")
+			}
+		case StepModelRequest:
+			if len(s.pending) != 0 {
+				return Checkpoint{}, errors.New("unexpected pending calls")
+			}
+		default:
+			return Checkpoint{}, errors.New("unknown in-flight kind")
+		}
 	}
 	return Checkpoint{state: s, budget: v.Budget, deadline: v.Deadline}, nil
 }

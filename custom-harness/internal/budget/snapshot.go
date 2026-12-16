@@ -33,3 +33,16 @@ func (s Snapshot) Summary() Summary {
 	summary.Actions = maps.Clone(summary.Actions)
 	return summary
 }
+
+// Interrupted conservatively holds outstanding reservations in the recovery
+// copy only. The live request still settles its actual searches on completion.
+func (s Snapshot) Interrupted() Snapshot {
+	if s.ledger == nil || s.ledger.webReserve == 0 {
+		return s
+	}
+	out := s.ledger.Snapshot()
+	l := out.ledger
+	l.unconfirmed += l.webReserve / l.Weight(WebSearch)
+	l.webReserve = 0
+	return out
+}

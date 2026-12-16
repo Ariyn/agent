@@ -17,6 +17,8 @@ import (
 const maxModelRequests = 24
 
 type Function struct {
+	// Recover must inspect the external outcome without repeating the action.
+	Recover    func(context.Context, Step) (Recovery, error)
 	workspace  *os.Root
 	Definition responses.FunctionTool
 	Server     string
@@ -94,10 +96,10 @@ func Run(ctx context.Context, request responses.Request, respond Respond, functi
 type RefreshTools func(context.Context, *responses.Request) ([]Function, error)
 
 func RunWithToolRefresh(ctx context.Context, request responses.Request, respond Respond, functions []Function, emit func(Event), refresh RefreshTools, hooks ...StepHook) (result Result, err error) {
-	return runLoop(ctx, &executionState{request: request}, 0, respond, functions, emit, refresh, hooks, nil)
+	return runLoop(ctx, &executionState{request: request}, 0, respond, functions, emit, refresh, hooks, nil, Recovery{})
 }
 
-func runLoop(ctx context.Context, state *executionState, maxSteps int, respond Respond, functions []Function, emit func(Event), refresh RefreshTools, hooks []StepHook, save func(executionState) error) (result Result, err error) {
+func runLoop(ctx context.Context, state *executionState, maxSteps int, respond Respond, functions []Function, emit func(Event), refresh RefreshTools, hooks []StepHook, save func(executionState) error, recovery Recovery) (result Result, err error) {
 	request, result := state.request, state.result
 	registry := make(map[string]Function, len(functions))
 	register := func(functions []Function) {
@@ -142,19 +144,46 @@ func runLoop(ctx context.Context, state *executionState, maxSteps int, respond R
 	var roundPhase *telemetry.Phase
 	var roundCtx context.Context
 	defer func() { roundPhase.End(err, nil) }()
-	savedSeq := state.stepSeq
+	// Tool recovery completes the same logical step. A model retry consumes
+	// another model round, even if its predecessor returned no response.
+	if state.inFlight != nil {
+		if state.inFlight.Kind == StepToolCall {
+			steps.seq--
+		}
+		record(Event{Type: "step.recovery", Round: state.inFlight.Round, CallID: state.inFlight.CallID, Action: string(recovery.Action)})
+		state.inFlight = nil
+	}
+	savedSeq, startSeq := steps.seq, steps.seq
+	persist := func(flight *Step, stop bool) error {
+		if save == nil {
+			return nil
+		}
+		state.revision = max(state.revision, state.stepSeq) + 1
+		next := *state
+		next.request, next.result, next.stepSeq, next.inFlight = request, result, steps.seq, flight
+		if stop {
+			next.eventSeq++
+		}
+		return save(next)
+	}
+	beforeCall := func(step Step, input any) error {
+		if save == nil {
+			return nil
+		}
+		if len(step.Input) == 0 {
+			step.Input = step.snapshot(input)
+		}
+		if step.SnapshotError != "" {
+			return fmt.Errorf("capture step input: %s", step.SnapshotError)
+		}
+		return persist(&step, false)
+	}
 	for {
 		// Only a fully applied step reaches this boundary. Budget replanning
 		// can revisit it without having executed another step.
-		stop := state.done || (maxSteps > 0 && steps.seq-state.stepSeq >= maxSteps)
-		if save != nil && steps.seq > savedSeq {
-			next := *state
-			next.request, next.result, next.stepSeq = request, result, steps.seq
-			if stop {
-				// Reserve the deferred run.paused/run.finished event number.
-				next.eventSeq++
-			}
-			if err := save(next); err != nil {
+		stop := state.done || (maxSteps > 0 && steps.seq-startSeq >= maxSteps)
+		if steps.seq > savedSeq {
+			if err := persist(nil, stop); err != nil {
 				state.done = false
 				return result, err
 			}
@@ -183,16 +212,47 @@ func runLoop(ctx context.Context, state *executionState, maxSteps int, respond R
 			if found {
 				toolStep.ToolKind = kind
 			}
-			toolErr := steps.budget.Pre(toolCtx, toolStep)
-			toolStep = steps.begin(toolCtx, toolStep, call)
+			decision := recovery
+			recovery = Recovery{}
+			var toolErr error
+			if decision.Action != Reuse {
+				toolErr = steps.budget.Pre(toolCtx, toolStep)
+				if decision.Action == Retry && toolErr != nil {
+					toolPhase.End(toolErr, nil)
+					return result, toolErr
+				}
+			}
+			if decision.Action == Reuse {
+				// The interrupted invocation already emitted its start event and paid its cost.
+				steps.seq++
+				toolStep.RunID, toolStep.Seq = state.runID, steps.seq
+				toolStep.Input = toolStep.snapshot(call)
+			} else {
+				toolStep = steps.begin(toolCtx, toolStep, call)
+			}
 			event := toolStartEvent(toolStep)
 			var output string
-			if !found {
+			if decision.Action == Reuse {
+				output = decision.Output
+			} else if !found {
 				toolErr = errors.New("unknown tool")
 			} else if toolErr == nil {
+				if err := beforeCall(toolStep, call); err != nil {
+					toolPhase.End(err, nil)
+					return result, err
+				}
+				var saveErr error
 				output, toolErr = invokeTool(toolCtx, function, kind, call.Arguments, event, record, func() error {
-					return steps.budget.Pre(toolCtx, toolStep)
+					if err := steps.budget.Pre(toolCtx, toolStep); err != nil {
+						return err
+					}
+					saveErr = beforeCall(toolStep, call)
+					return saveErr
 				})
+				if saveErr != nil {
+					toolPhase.End(saveErr, nil)
+					return result, saveErr
+				}
 				if ctx.Err() == nil && errors.Is(context.Cause(workCtx), budget.ErrTime) && errors.Is(toolErr, context.DeadlineExceeded) {
 					toolErr = budget.ErrTime
 				}
@@ -337,6 +397,11 @@ func runLoop(ctx context.Context, state *executionState, maxSteps int, respond R
 		var streamedBytes int
 		var interruptedSources []string
 		modelStep = steps.begin(modelCtx, modelStep, planned)
+		if err := beforeCall(modelStep, planned); err != nil {
+			modelPhase.End(err, nil)
+			return result, err
+		}
+		recovery = Recovery{}
 		response, err := respond(modelCtx, planned, func(event responses.StreamEvent) {
 			switch {
 			case event.Type == "response.output_text.delta":

@@ -58,8 +58,9 @@ func (s *Store) Save(ctx context.Context, c harness.Checkpoint) error {
 	}
 	res, err := s.db.ExecContext(ctx, `INSERT INTO harness_checkpoints(job_id,step_seq,payload)
  VALUES(?,?,?) ON CONFLICT(job_id) DO UPDATE SET step_seq=excluded.step_seq,payload=excluded.payload
- WHERE excluded.step_seq>harness_checkpoints.step_seq OR
- (excluded.step_seq=harness_checkpoints.step_seq AND excluded.payload=harness_checkpoints.payload)`, c.JobID(), c.StepSeq(), data)
+ WHERE (excluded.step_seq>=harness_checkpoints.step_seq AND
+ ? > COALESCE(json_extract(CAST(harness_checkpoints.payload AS TEXT),'$.Revision'),harness_checkpoints.step_seq))
+ OR (? AND excluded.payload=harness_checkpoints.payload)`, c.JobID(), c.StepSeq(), data, c.Revision(), c.InFlight() == nil)
 	if err != nil {
 		return fmt.Errorf("save checkpoint: %w", err)
 	}
