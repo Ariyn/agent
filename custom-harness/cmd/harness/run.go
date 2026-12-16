@@ -232,6 +232,8 @@ func (initial *runConfig) run(ctx context.Context, prompt string, emit func(harn
 				"limit": summary.Limit, "spent": summary.Spent, "remaining": summary.Remaining,
 				"final_answer_reason": summary.FinalAnswerReason, "web_calls_charged_unconfirmed": summary.WebCallsUnconfirmed,
 				"web_calls_over_limit": summary.WebCallsOverLimit,
+				"consumed_credits":     summary.ConsumedCredits,
+				"unconfirmed_credits":  summary.UnconfirmedCredits,
 			})
 		}()
 	}
