@@ -37,6 +37,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (err erro
 	flags := flag.NewFlagSet("harness", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	dbPath := flags.String("checkpoint-db", "", "SQLite checkpoint file for local CLI jobs")
+	resolve := flags.String("resolve", "", "resolve interrupted step: retry or reuse")
+	revision := flags.Int("revision", 0, "checkpoint revision for -resolve")
+	outputFile := flags.String("tool-output-file", "", "verified tool output for -resolve reuse")
 	resume := flags.String("resume", "", "resume a checkpointed job by ID")
 	prompt := flags.String("prompt", "", "user prompt (required for new jobs)")
 	model := flags.String("model", "", "Responses API model (overrides OPENAI_MODEL and CODEX_MODEL)")
@@ -61,6 +64,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (err erro
 	}
 	if flags.NArg() != 0 {
 		return errors.New("use -prompt to provide the prompt")
+	}
+	var choice *resolution
+	if *resolve != "" || *revision != 0 || *outputFile != "" {
+		if *resume == "" || *revision <= 0 || (*resolve != "retry" && *resolve != "reuse") || (*resolve == "reuse") != (*outputFile != "") {
+			return errors.New("use -resume with -revision N and either -resolve retry or -resolve reuse -tool-output-file PATH")
+		}
+		choice = &resolution{revision: *revision, action: harness.RecoveryAction(*resolve), path: *outputFile}
 	}
 	var db *checkpointsqlite.Store
 	var saved harness.Checkpoint
@@ -102,6 +112,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (err erro
 			saved, err = db.Load(ctx, *resume)
 			if err != nil {
 				return err
+			}
+			flight := saved.InFlight()
+			if choice != nil && (flight == nil || choice.revision != saved.Revision()) {
+				return harness.ErrCheckpointConflict
+			}
+			if flight != nil {
+				fmt.Fprintf(stderr, "interrupted job_id=%s step=%d kind=%s tool=%q call_id=%q revision=%d\n", saved.JobID(), flight.Seq, flight.Kind, flight.Tool, flight.CallID, saved.Revision())
+				if flight.Kind == harness.StepModelRequest && choice == nil {
+					return fmt.Errorf("%w: model request may have been billed; to authorize a new request add --resolve retry --revision %d", harness.ErrRecoveryBlocked, saved.Revision())
+				}
 			}
 			if saved.Done() {
 				cached, err := harness.RestoreJob(ctx, nil, saved, nil)
@@ -312,7 +332,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (err erro
 		if err := checkWorkspace(*dbPath, *workspacePath); err != nil {
 			return err
 		}
-		result, err = config.runCheckpointed(ctx, *prompt, db, saved, sink, stderr)
+		result, err = config.runCheckpointed(ctx, *prompt, db, saved, sink, stderr, choice)
 	} else {
 		result, err = config.run(ctx, *prompt, sink)
 	}

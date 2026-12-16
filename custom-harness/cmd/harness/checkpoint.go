@@ -63,11 +63,21 @@ func (s cliStore) Save(ctx context.Context, c harness.Checkpoint) error {
 	if err := s.CheckpointStore.Save(ctx, c); err != nil {
 		return err
 	}
+	if f := c.InFlight(); f != nil {
+		fmt.Fprintf(s.stderr, "checkpoint_running=%d revision=%d\n", f.Seq, c.Revision())
+		return nil
+	}
 	fmt.Fprintf(s.stderr, "checkpoint_saved=%d\n", c.StepSeq())
 	return nil
 }
 
-func (config runConfig) runCheckpointed(ctx context.Context, prompt string, db harness.CheckpointStore, saved harness.Checkpoint, emit func(harness.Event), stderr io.Writer) (harness.Result, error) {
+type resolution struct {
+	revision int
+	action   harness.RecoveryAction
+	path     string
+}
+
+func (config runConfig) runCheckpointed(ctx context.Context, prompt string, db harness.CheckpointStore, saved harness.Checkpoint, emit func(harness.Event), stderr io.Writer, choice *resolution) (harness.Result, error) {
 	store := cliStore{db, stderr}
 	// Only the built-in workspace binding is reconnected. Never auto-start MCP.
 	config.playwrightOrigin = ""
@@ -105,6 +115,19 @@ func (config runConfig) runCheckpointed(ctx context.Context, prompt string, db h
 	}
 	if err != nil {
 		return harness.Result{}, err
+	}
+	if choice != nil {
+		decision := harness.Recovery{Action: choice.action}
+		if choice.action == harness.Reuse {
+			body, err := os.ReadFile(choice.path)
+			if err != nil {
+				return harness.Result{}, err
+			}
+			decision.Output = string(body)
+		}
+		if err := job.Resolve(choice.revision, decision); err != nil {
+			return harness.Result{}, err
+		}
 	}
 	result, done, err := job.Run(ctx, 0)
 	if summary := job.Budget(); done && summary.Limit > 0 {

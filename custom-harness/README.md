@@ -29,7 +29,7 @@ go -C custom-harness run ./cmd/harness --checkpoint-db jobs.db --resume "$JOB_ID
 - `checkpoint_saved=N`이 출력되면 N번째 Step까지 저장됐다. 재개 시 저장된 모델, 도구 입력, 작업 폴더, 예산과 최초 마감 시각을 유지한다. 진행 중인 잡에는 API 키가 필요하다. 완료된 잡은 API 키 없이 저장된 답변을 출력한다.
 - 새 프로세스는 기존 잡 ID로 새 트레이스를 시작한다. 같은 잡을 동시에 실행하면 잠금 오류를 반환한다. 실행 중 DB 옆의 `.lock` 파일을 지우지 않는다. 프로세스 종료 시 잠금은 자동 해제된다.
 - 원본 입력과 도구 출력이 평문으로 저장된다. 작업 폴더 밖의 비공개 경로에 DB를 두고 직접 만든 신뢰할 수 있는 DB만 재개한다. HTTP 서비스, MCP와 사용자 정의 도구 목록은 이 모드에서 지원하지 않는다.
-- 마지막 저장 이후 중단된 외부 호출은 다시 실행될 수 있다. 첫 저장 전에는 재개할 상태가 없다. [체크포인트 동작과 제약](docs/memory-checkpoint.md)
+- 호출 전 저장한 `checkpoint_running`만 남아 있으면 `read_file`은 다시 읽고 모델 요청은 보류한다. 첫 저장 전에는 재개할 상태가 없다. [체크포인트 동작과 제약](docs/memory-checkpoint.md)
 
 ## 요청 JSON
 

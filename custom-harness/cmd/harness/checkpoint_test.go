@@ -25,7 +25,7 @@ type stopAfterSave struct{}
 
 func (stopAfterSave) Write(p []byte) (int, error) {
 	n, err := os.Stderr.Write(p)
-	if string(p) == "checkpoint_saved=2\n" {
+	if string(p) == os.Getenv("STOP_AT")+"\n" {
 		time.Sleep(time.Minute)
 	}
 	return n, err
@@ -43,6 +43,9 @@ func TestCheckpointChild(t *testing.T) {
 		}
 		fmt.Fprintln(os.Stderr, "model-request")
 		raw := `{"status":"completed","output":[{"type":"function_call","name":"read_file","call_id":"read","arguments":"{\"path\":\"fixture.txt\"}"}]}`
+		if os.Getenv("FIRST") != "1" && !bytes.Contains(body, []byte("function_call_output")) {
+			return nil, fmt.Errorf("unexpected model call")
+		}
 		if os.Getenv("FIRST") != "1" {
 			if !bytes.Contains(body, []byte("deployment_env=staging-lab")) || !bytes.Contains(body, []byte("function_call_output")) || !bytes.Contains(body, []byte(`"model":"fixture-model"`)) {
 				return nil, fmt.Errorf("missing restored input")
@@ -63,6 +66,20 @@ func TestCheckpointChild(t *testing.T) {
 }
 
 func TestCheckpointProcessResume(t *testing.T) {
+	for _, stop := range []string{"checkpoint_saved=2", "checkpoint_running=2 revision=3", "checkpoint_running=3 revision=5"} {
+		t.Run(stop, func(t *testing.T) { checkProcessResume(t, stop) })
+	}
+}
+func checkProcessResume(t *testing.T, stop string) {
+	spent, tools, models := 26, 1, 2
+	if stop == "checkpoint_running=2 revision=3" {
+		spent++
+		tools++
+	}
+	if stop == "checkpoint_running=3 revision=5" {
+		spent += 12
+		models++
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
 	dir, workspace := t.TempDir(), t.TempDir()
@@ -77,7 +94,7 @@ func TestCheckpointProcessResume(t *testing.T) {
 		return cmd
 	}
 	first := child("--model", "fixture-model", "--workspace", workspace, "--prompt", "read", "--budget-file", "../../budget.example.json")
-	first.Env = append(first.Env, "FIRST=1")
+	first.Env = append(first.Env, "FIRST=1", "STOP_AT="+stop)
 	pipe, err := first.StderrPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -94,11 +111,11 @@ func TestCheckpointProcessResume(t *testing.T) {
 		if strings.HasPrefix(line, "job_id=") {
 			id = strings.TrimPrefix(line, "job_id=")
 		}
-		if line == "checkpoint_saved=2" {
+		if line == stop {
 			break
 		}
 	}
-	if id == "" || !strings.Contains(log, "checkpoint_saved=2") || strings.Count(log, "model-request") != 1 {
+	if id == "" || !strings.Contains(log, stop) || strings.Count(log, "model-request") != 1 {
 		t.Fatal(log)
 	}
 	if out, err := child("--resume", id).CombinedOutput(); err == nil || !bytes.Contains(out, []byte("already running")) {
@@ -110,10 +127,21 @@ func TestCheckpointProcessResume(t *testing.T) {
 	if err := first.Wait(); err == nil {
 		t.Fatal("expected killed child")
 	}
-	if err := os.Remove(fixture); err != nil {
-		t.Fatal(err)
+	if tools == 1 {
+		if err := os.Remove(fixture); err != nil {
+			t.Fatal(err)
+		}
 	}
-	out, err := child("--resume", id).CombinedOutput()
+	args := []string{"--resume", id}
+	if models == 3 {
+		for _, opts := range [][]string{nil, {"--resolve", "retry", "--revision", "3"}} {
+			if out, err := child(append(args, opts...)...).CombinedOutput(); err == nil || bytes.Contains(out, []byte("model-request")) {
+				t.Fatalf("unexpected recovery %v %s", err, out)
+			}
+		}
+		args = append(args, "--resolve", "retry", "--revision", "5")
+	}
+	out, err := child(args...).CombinedOutput()
 	if err != nil || !bytes.Contains(out, []byte("staging-lab")) || bytes.Count(out, []byte("model-request")) != 1 {
 		t.Fatalf("resume %v %s", err, out)
 	}
@@ -134,11 +162,11 @@ func TestCheckpointProcessResume(t *testing.T) {
 			t.Fatalf("event %s %v", line, err)
 		}
 		counts[e.Type]++
-		if e.Type == "budget.finished" && (e.Budget.Spent != 26 || e.Budget.Remaining != 34) {
+		if e.Type == "budget.finished" && (e.Budget.Spent != spent || e.Budget.Remaining != 60-spent) {
 			t.Fatal(e.Budget)
 		}
 	}
-	if counts["model.started"] != 2 || counts["tool.started"] != 1 || counts["run.resumed"] != 1 || counts["budget.finished"] != 1 {
+	if counts["model.started"] != models || counts["tool.started"] != tools || counts["run.resumed"] != 1 || counts["budget.finished"] != 1 {
 		t.Fatal(counts)
 	}
 }
