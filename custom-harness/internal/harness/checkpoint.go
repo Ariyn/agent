@@ -19,6 +19,7 @@ import (
 // while paused. No live clients, functions or contexts belong to it.
 type executionState struct {
 	runID             string
+	bindings          string
 	eventSeq, stepSeq int
 	request           responses.Request
 	pending           []responses.OutputItem
@@ -74,7 +75,11 @@ func NewJob(store CheckpointStore, request responses.Request, respond Respond, f
 			request.Tools[i] = tool
 		}
 	}
-	return &MemoryJob{store: store, saved: Checkpoint{state: executionState{request: request}}, respond: respond, functions: slices.Clone(functions), emit: emit, hooks: slices.Clone(hooks)}, nil
+	bindings, err := bindingDigest(functions)
+	if err != nil {
+		return nil, err
+	}
+	return &MemoryJob{store: store, saved: Checkpoint{state: executionState{request: request, bindings: bindings}}, respond: respond, functions: slices.Clone(functions), emit: emit, hooks: slices.Clone(hooks)}, nil
 }
 
 // Run executes up to maxSteps more steps (zero means through completion).

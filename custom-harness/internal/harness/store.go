@@ -51,6 +51,7 @@ func (c Checkpoint) detached() (Checkpoint, error) {
 type checkpointV1 struct {
 	Version           int
 	JobID             string
+	Bindings          string `json:",omitempty"`
 	StepSeq, EventSeq int
 	Deadline          time.Time
 	Request           json.RawMessage
@@ -74,7 +75,7 @@ func (c Checkpoint) MarshalBinary() ([]byte, error) {
 		return nil, err
 	}
 	v := checkpointV1{
-		Version: 1, JobID: s.runID, StepSeq: s.stepSeq, EventSeq: s.eventSeq,
+		Version: 1, JobID: s.runID, Bindings: s.bindings, StepSeq: s.stepSeq, EventSeq: s.eventSeq,
 		Deadline: c.deadline, Request: req, Seen: s.seenCalls, Finalize: s.finalize,
 		Result: s.result, RequestID: s.result.Response.RequestID,
 		RawResponse: s.result.Response.Raw, Budget: c.budget, Done: s.done,
@@ -112,12 +113,13 @@ func DecodeCheckpoint(data []byte) (Checkpoint, error) {
 		return Checkpoint{}, err
 	}
 	s := executionState{
-		runID: v.JobID, stepSeq: v.StepSeq, eventSeq: v.EventSeq, request: req,
+		runID: v.JobID, bindings: v.Bindings, stepSeq: v.StepSeq, eventSeq: v.EventSeq, request: req,
 		seenCalls: v.Seen, finalize: v.Finalize, result: v.Result, done: v.Done,
 	}
 	s.result.Response.RequestID = v.RequestID
-	s.result.Response.Raw = v.RawResponse
-	if len(v.RawResponse) > 0 {
+	// A nil RawMessage is encoded as JSON null. Keep the typed output in that case.
+	if len(v.RawResponse) > 0 && string(v.RawResponse) != "null" {
+		s.result.Response.Raw = v.RawResponse
 		var raw responses.Response
 		if err := json.Unmarshal(v.RawResponse, &raw); err != nil {
 			return Checkpoint{}, err

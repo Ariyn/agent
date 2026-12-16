@@ -34,7 +34,7 @@ func ReadFile(workspace *os.Root) Function {
 		}`),
 			Strict: true,
 		},
-		Server: "workspace",
+		Server: "workspace", workspace: workspace,
 		Call: func(_ context.Context, arguments string) (string, error) {
 			result, err := readFile(workspace, arguments)
 			if err != nil {

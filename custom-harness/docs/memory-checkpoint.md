@@ -39,4 +39,26 @@ func save(ctx context.Context, store harness.CheckpointStore, job *harness.Memor
 
 - 단일 SQL 문으로 최신 Step을 저장한다. 같은 Step의 동일한 내용은 다시 저장할 수 있다. 이전 Step 또는 같은 Step의 다른 내용은 `harness.ErrCheckpointConflict`로 거부한다.
 - 없는 잡은 `harness.ErrCheckpointNotFound`를 반환한다. 지원하지 않는 버전과 잘못된 식별자는 오류로 처리한다.
-- 실행 함수, 인증 정보 설정, 연결은 체크포인트에 포함하지 않는다. 로드한 상태에 실행 환경을 연결하여 다른 프로세스에서 재개하는 기능은 아직 없다.
+- 실행 함수, 인증 정보 설정, 연결은 체크포인트에 포함하지 않는다. 복원 시 실행 환경을 다시 제공한다.
+
+## 저장한 잡 복원
+
+`store.Load(ctx, id)`로 읽은 체크포인트에 실행 환경을 연결한다. 복원과 실행은 별도 호출이다.
+
+```go
+job, err := harness.RestoreJob(ctx, store, snapshot,
+    func(setup context.Context) (harness.Runtime, error) {
+        return harness.Runtime{
+            Respond: respond, Functions: functions, Emit: emit, Hooks: hooks,
+        }, nil
+    })
+if err != nil {
+    return err
+}
+```
+
+- 완료된 잡은 연결 함수를 호출하지 않는다. `job.Run(ctx, 0)`으로 저장된 결과를 읽는다.
+- 미완료 잡은 연결 함수에서 인증 설정을 확인하고 도구를 준비한다. 준비용 컨텍스트에는 잡 예산이 없다. 실행 중에는 각 호출에 전달되는 컨텍스트를 사용한다. 준비 실패 시에도 자원 정리는 호출자가 담당한다.
+- 연결 오류나 도구 불일치는 `errors.Is(err, harness.ErrRestoreEnvironment)`로 확인한다. 준비 단계에서는 저장소에 쓰지 않는다. 환경을 복구하면 같은 체크포인트로 다시 시도할 수 있다.
+- 도구 이름, 정의, 서버, MCP 여부, 재시도 설정과 내장 파일 읽기 도구의 실제 워크스페이스 경로를 비교한다. 같은 경로의 파일 내용 변경이나 사용자 정의 함수 내부 구현 변경은 감지하지 않는다. 검증값이 없는 과거 도구 잡은 미완료 상태에서 복원할 수 없다.
+- 기존 마감 시각과 잡 ID를 유지한다. 같은 잡의 중복 실행 방지는 호출자가 담당한다. CLI 재개 옵션은 제공하지 않는다.

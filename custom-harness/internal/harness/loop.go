@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"custom-harness/internal/budget"
@@ -16,6 +17,7 @@ import (
 const maxModelRequests = 24
 
 type Function struct {
+	workspace  *os.Root
 	Definition responses.FunctionTool
 	Server     string
 	Call       func(context.Context, string) (string, error)
