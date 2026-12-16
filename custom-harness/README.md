@@ -15,6 +15,22 @@ CLI는 현재 디렉터리의 `.env`를 읽는다. `custom-harness`에 `.env`가
 
 기본 출력은 최종 답변의 텍스트다. `-json`을 붙이면 마지막 모델 응답의 토큰 사용량과 출력 항목을 포함한 API 응답 전체를 확인할 수 있다. `-instructions`로 기본 지침을 바꿀 수 있다.
 
+## CLI 체크포인트와 재개
+
+Unix에서 기본 도구를 쓰는 CLI 잡은 SQLite에 Step마다 상태를 저장할 수 있다. 아래 예시는 저장소 루트에서 실행한다. 첫 실행의 표준 오류에 표시된 `job_id`를 `JOB_ID` 셸 변수에 넣는다.
+
+```sh
+go -C custom-harness run ./cmd/harness --checkpoint-db jobs.db \
+  --model gpt-6-luna --workspace testdata/workspace --budget-file budget.example.json \
+  --prompt 'fixture.txt의 배포 환경 이름을 알려줘'
+go -C custom-harness run ./cmd/harness --checkpoint-db jobs.db --resume "$JOB_ID"
+```
+
+- `checkpoint_saved=N`이 출력되면 N번째 Step까지 저장됐다. 재개 시 저장된 모델, 도구 입력, 작업 폴더, 예산과 최초 마감 시각을 유지한다. 진행 중인 잡에는 API 키가 필요하다. 완료된 잡은 API 키 없이 저장된 답변을 출력한다.
+- 새 프로세스는 기존 잡 ID로 새 트레이스를 시작한다. 같은 잡을 동시에 실행하면 잠금 오류를 반환한다. 실행 중 DB 옆의 `.lock` 파일을 지우지 않는다. 프로세스 종료 시 잠금은 자동 해제된다.
+- 원본 입력과 도구 출력이 평문으로 저장된다. 작업 폴더 밖의 비공개 경로에 DB를 두고 직접 만든 신뢰할 수 있는 DB만 재개한다. HTTP 서비스, MCP와 사용자 정의 도구 목록은 이 모드에서 지원하지 않는다.
+- 마지막 저장 이후 중단된 외부 호출은 다시 실행될 수 있다. 첫 저장 전에는 재개할 상태가 없다. [체크포인트 동작과 제약](docs/memory-checkpoint.md)
+
 ## 요청 JSON
 
 ```json

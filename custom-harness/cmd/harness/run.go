@@ -283,12 +283,7 @@ func (initial *runConfig) run(ctx context.Context, prompt string, emit func(harn
 	}
 	closeTools = cleanup
 
-	respond := func(ctx context.Context, request responses.Request, observe func(responses.StreamEvent)) (responses.Response, error) {
-		if request.Stream {
-			return responses.Stream(ctx, config.client, responses.Endpoint, config.apiKey, request, observe)
-		}
-		return responses.Create(ctx, config.client, responses.Endpoint, config.apiKey, request)
-	}
+	respond := config.respond
 	state := config.roundTools
 	if state == nil {
 		return harness.Run(ctx, request, respond, functions, emit)
@@ -325,4 +320,11 @@ func (initial *runConfig) run(ctx context.Context, prompt string, emit func(harn
 		return nextFunctions, nil
 	}
 	return harness.RunWithToolRefresh(ctx, request, respond, functions, emit, refresh)
+}
+
+func (config runConfig) respond(ctx context.Context, request responses.Request, observe func(responses.StreamEvent)) (responses.Response, error) {
+	if request.Stream {
+		return responses.Stream(ctx, config.client, responses.Endpoint, config.apiKey, request, observe)
+	}
+	return responses.Create(ctx, config.client, responses.Endpoint, config.apiKey, request)
 }

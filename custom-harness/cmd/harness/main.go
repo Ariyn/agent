@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"custom-harness/internal/budget"
+	"custom-harness/internal/checkpointsqlite"
 	"custom-harness/internal/harness"
 	"custom-harness/internal/telemetry"
 )
@@ -35,7 +36,9 @@ func main() {
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) (err error) {
 	flags := flag.NewFlagSet("harness", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	prompt := flags.String("prompt", "", "user prompt (required)")
+	dbPath := flags.String("checkpoint-db", "", "SQLite checkpoint file for local CLI jobs")
+	resume := flags.String("resume", "", "resume a checkpointed job by ID")
+	prompt := flags.String("prompt", "", "user prompt (required for new jobs)")
 	model := flags.String("model", "", "Responses API model (overrides OPENAI_MODEL and CODEX_MODEL)")
 	instructions := flags.String("instructions", defaultInstructions, "instructions sent with the prompt")
 	envFile := flags.String("env-file", "", "path to a dotenv file")
@@ -59,7 +62,72 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (err erro
 	if flags.NArg() != 0 {
 		return errors.New("use -prompt to provide the prompt")
 	}
-	if *listen == "" && strings.TrimSpace(*prompt) == "" {
+	var db *checkpointsqlite.Store
+	var saved harness.Checkpoint
+	if *resume != "" && *dbPath == "" {
+		return errors.New("-resume requires -checkpoint-db")
+	}
+	if *dbPath != "" {
+		if *listen != "" || *dryRun || *manageTools || *toolsFile != "" {
+			return errors.New("-checkpoint-db supports only fixed CLI tools without -listen, -dry-run, -tools-file or -manage-tools")
+		}
+		if *resume != "" {
+			flags.Visit(func(f *flag.Flag) {
+				switch f.Name {
+				case "prompt", "budget-file", "model", "instructions", "web-search", "max-tool-calls", "stream":
+					err = fmt.Errorf("-resume uses saved settings and cannot accept -%s", f.Name)
+				}
+			})
+			if err != nil {
+				return err
+			}
+			if _, err := os.Stat(*dbPath); err != nil {
+				return err
+			}
+		}
+		if *events != "" && samePath(*dbPath, *events) {
+			return errors.New("event log and checkpoint database must be separate files")
+		}
+		db, err = checkpointsqlite.Open(ctx, *dbPath)
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		if *resume != "" {
+			unlock, err := lockJob(*dbPath, *resume)
+			if err != nil {
+				return err
+			}
+			defer unlock()
+			saved, err = db.Load(ctx, *resume)
+			if err != nil {
+				return err
+			}
+			if saved.Done() {
+				cached, err := harness.RestoreJob(ctx, nil, saved, nil)
+				if err != nil {
+					return err
+				}
+				result, _, err := cached.Run(ctx, 0)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintf(stderr, "job_id=%s\n", saved.JobID())
+				if *rawJSON {
+					_, err = fmt.Fprintln(stdout, string(result.Response.Raw))
+				} else {
+					_, err = fmt.Fprintln(stdout, result.Response.Text())
+				}
+				return err
+			}
+			*model = saved.Model()
+			*stream = saved.Streaming()
+			if *workspacePath == "" {
+				*workspacePath = saved.Workspace()
+			}
+		}
+	}
+	if *resume == "" && *listen == "" && strings.TrimSpace(*prompt) == "" {
 		return errors.New("-prompt is required")
 	}
 	if *listen != "" && (*prompt != "" || *dryRun || *rawJSON) {
@@ -206,14 +274,27 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (err erro
 
 	ctx, cancel := context.WithTimeout(ctx, budget.JobTimeout)
 	defer cancel()
-	ctx, job := observer.StartJob(ctx, "cli", *prompt)
-	if observer != nil {
+	var job *telemetry.Job
+	if *resume != "" {
+		ctx, job = observer.StartJobWithID(ctx, "cli", "", saved.JobID())
+	} else {
+		ctx, job = observer.StartJob(ctx, "cli", *prompt)
+		if db != nil {
+			unlock, err := lockJob(*dbPath, job.ID)
+			if err != nil {
+				job.Finish(err, "")
+				return err
+			}
+			defer unlock()
+		}
+	}
+	if observer != nil || db != nil {
 		fmt.Fprintf(stderr, "job_id=%s\n", job.ID)
 	}
 	var answer string
 	defer func() { job.Finish(err, answer) }()
 	lastTextRound := 0
-	result, err := config.run(ctx, *prompt, func(event harness.Event) {
+	sink := func(event harness.Event) {
 		emit(event)
 		if event.Type == "tool.finished" {
 			fmt.Fprintf(stderr, "tool %q call_id=%q status=%s\n", event.Tool, event.CallID, event.Status)
@@ -225,7 +306,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (err erro
 			fmt.Fprint(stdout, event.Delta)
 			lastTextRound = event.Round
 		}
-	})
+	}
+	var result harness.Result
+	if db != nil {
+		if err := checkWorkspace(*dbPath, *workspacePath); err != nil {
+			return err
+		}
+		result, err = config.runCheckpointed(ctx, *prompt, db, saved, sink, stderr)
+	} else {
+		result, err = config.run(ctx, *prompt, sink)
+	}
 	response := result.Response
 	answer = response.Text()
 	if *rawJSON && len(response.Raw) != 0 {

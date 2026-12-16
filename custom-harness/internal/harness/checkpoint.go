@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -20,6 +21,7 @@ import (
 type executionState struct {
 	runID             string
 	bindings          string
+	workspace         string
 	eventSeq, stepSeq int
 	request           responses.Request
 	pending           []responses.OutputItem
@@ -79,7 +81,21 @@ func NewJob(store CheckpointStore, request responses.Request, respond Respond, f
 	if err != nil {
 		return nil, err
 	}
-	return &MemoryJob{store: store, saved: Checkpoint{state: executionState{request: request, bindings: bindings}}, respond: respond, functions: slices.Clone(functions), emit: emit, hooks: slices.Clone(hooks)}, nil
+	var workspace string
+	for _, f := range functions {
+		if f.workspace != nil {
+			workspace, err = filepath.Abs(f.workspace.Name())
+			if err != nil {
+				return nil, err
+			}
+			workspace, err = filepath.EvalSymlinks(workspace)
+			if err != nil {
+				return nil, err
+			}
+			break
+		}
+	}
+	return &MemoryJob{store: store, saved: Checkpoint{state: executionState{request: request, bindings: bindings, workspace: workspace}}, respond: respond, functions: slices.Clone(functions), emit: emit, hooks: slices.Clone(hooks)}, nil
 }
 
 // Run executes up to maxSteps more steps (zero means through completion).

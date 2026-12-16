@@ -54,7 +54,12 @@ func selected(id string, basisPoints uint64) bool {
 }
 
 func (p *Provider) StartJob(ctx context.Context, entrypoint, prompt string) (context.Context, *Job) {
-	job := &Job{ID: rand.Text(), provider: p, started: time.Now()}
+	return p.StartJobWithID(ctx, entrypoint, prompt, rand.Text())
+}
+
+// StartJobWithID starts a new trace for a known logical job.
+func (p *Provider) StartJobWithID(ctx context.Context, entrypoint, prompt, id string) (context.Context, *Job) {
+	job := &Job{ID: id, provider: p, started: time.Now()}
 	ctx = context.WithValue(ctx, jobKey{}, job)
 	if p == nil {
 		job.ctx = ctx

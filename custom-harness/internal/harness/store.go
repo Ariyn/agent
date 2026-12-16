@@ -22,6 +22,9 @@ type CheckpointStore interface {
 	Load(context.Context, string) (Checkpoint, error)
 }
 
+func (c Checkpoint) Workspace() string      { return c.state.workspace }
+func (c Checkpoint) Model() string          { return c.state.request.Model }
+func (c Checkpoint) Streaming() bool        { return c.state.request.Stream }
 func (c Checkpoint) JobID() string          { return c.state.runID }
 func (c Checkpoint) StepSeq() int           { return c.state.stepSeq }
 func (c Checkpoint) Done() bool             { return c.state.done }
@@ -49,6 +52,7 @@ func (c Checkpoint) detached() (Checkpoint, error) {
 }
 
 type checkpointV1 struct {
+	Workspace         string `json:",omitempty"`
 	Version           int
 	JobID             string
 	Bindings          string `json:",omitempty"`
@@ -75,7 +79,7 @@ func (c Checkpoint) MarshalBinary() ([]byte, error) {
 		return nil, err
 	}
 	v := checkpointV1{
-		Version: 1, JobID: s.runID, Bindings: s.bindings, StepSeq: s.stepSeq, EventSeq: s.eventSeq,
+		Workspace: s.workspace, Version: 1, JobID: s.runID, Bindings: s.bindings, StepSeq: s.stepSeq, EventSeq: s.eventSeq,
 		Deadline: c.deadline, Request: req, Seen: s.seenCalls, Finalize: s.finalize,
 		Result: s.result, RequestID: s.result.Response.RequestID,
 		RawResponse: s.result.Response.Raw, Budget: c.budget, Done: s.done,
@@ -113,7 +117,7 @@ func DecodeCheckpoint(data []byte) (Checkpoint, error) {
 		return Checkpoint{}, err
 	}
 	s := executionState{
-		runID: v.JobID, bindings: v.Bindings, stepSeq: v.StepSeq, eventSeq: v.EventSeq, request: req,
+		workspace: v.Workspace, runID: v.JobID, bindings: v.Bindings, stepSeq: v.StepSeq, eventSeq: v.EventSeq, request: req,
 		seenCalls: v.Seen, finalize: v.Finalize, result: v.Result, done: v.Done,
 	}
 	s.result.Response.RequestID = v.RequestID
