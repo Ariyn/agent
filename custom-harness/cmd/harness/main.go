@@ -206,6 +206,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (err erro
 		toolsPath: toolsPath, manageTools: *manageTools,
 		budget: jobBudget,
 	}
+	if *listen != "" {
+		switch configValue(dotenv, "HARNESS_PLANNER_MODE") {
+		case "", "off":
+		case "required":
+			config.requirePlan = true
+		default:
+			return errors.New("HARNESS_PLANNER_MODE must be off or required")
+		}
+	}
 	if *dryRun || *listen != "" {
 		config.tools, err = loadTools(toolsPath)
 		if err != nil {

@@ -3,6 +3,7 @@ package harness
 import (
 	"context"
 
+	"custom-harness/internal/responses"
 	"custom-harness/internal/telemetry"
 )
 
@@ -27,13 +28,20 @@ func observationHook(result *Result, record func(Event)) StepHook {
 				return
 			}
 			u := s.Usage
-			result.HasUsage = true
-			result.Usage.InputTokens += u.InputTokens
-			result.Usage.OutputTokens += u.OutputTokens
-			result.Usage.InputTokensDetails.CachedTokens += u.InputTokensDetails.CachedTokens
-			result.Usage.InputTokensDetails.CacheWriteTokens += u.InputTokensDetails.CacheWriteTokens
-			result.Usage.OutputTokensDetails.ReasoningTokens += u.OutputTokensDetails.ReasoningTokens
+			result.AddUsage(u)
 			telemetry.FromContext(ctx).Usage(ctx, u.InputTokens, u.OutputTokens, u.InputTokensDetails.CachedTokens)
 		},
 	}
+}
+
+func (result *Result) AddUsage(u *responses.Usage) {
+	if u == nil {
+		return
+	}
+	result.HasUsage = true
+	result.Usage.InputTokens += u.InputTokens
+	result.Usage.OutputTokens += u.OutputTokens
+	result.Usage.InputTokensDetails.CachedTokens += u.InputTokensDetails.CachedTokens
+	result.Usage.InputTokensDetails.CacheWriteTokens += u.InputTokensDetails.CacheWriteTokens
+	result.Usage.OutputTokensDetails.ReasoningTokens += u.OutputTokensDetails.ReasoningTokens
 }

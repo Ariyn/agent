@@ -1,8 +1,10 @@
 # 작업 완료 판단 1단계 — 최초 요청에서 완료 기준 생성
 
-**기본 설계 확정 · 구현 전** (2026-12-17)
+**HTTP 구현 완료 · 기본값 off**
 
-[HTTP 우선 구현안](#http-우선-구현안)은 기존 합의를 코드에 적용하기 위한 제안이다.
+HTTP 서버 환경 또는 `.env`에서 `HARNESS_PLANNER_MODE=required`를 설정한 뒤 서버를 시작한다. Docker에서는 `-e HARNESS_PLANNER_MODE=required`를 추가한다. CLI 단독 실행과 체크포인트 재개에는 적용하지 않는다.
+
+`-events`에는 `plan.started`와 `plan.completed` 또는 `plan.failed`가 기록된다. 계획 본문은 샘플링된 OTLP 로그의 `plan.generated` 이벤트에서 `job_id`로 찾는다. 기존 마스킹과 길이 제한이 적용되며 로그 본문을 저장하는 수집기가 있어야 조회할 수 있다. 계획에 사용자 데이터가 포함될 수 있으므로 로그 접근과 보존 정책을 확인한다.
 
 [계획과 완료 기준 실험](plan-and-acceptance-experiment.md)에서 별도로 실행한 계획 생성을 Go 하네스에 통합한다.
 
@@ -13,12 +15,13 @@
 1. 새 작업을 시작할 때 기존 실행 루프에 진입하기 전에 Planner가 도구 없이 Responses API를 한 번 호출한다. 사용자 원본 요청을 입력으로 주고 `text.format`의 JSON Schema로 출력 구조를 지정한다.
 2. Go 하네스가 응답 상태와 계획 구조를 검사한다. 검사를 통과한 계획을 잡 상태에 보관하고 체크포인트가 활성화된 경우 함께 저장한다.
 3. Executor에게 원본 요청과 계획을 구분해 전달하고 기존 실행 루프를 시작한다. 각 기준에 필요한 근거를 수집하고 충족하지 못한 기준을 명시하도록 지시한다. Executor가 기준을 삭제하거나 완화할 수 없다.
-4. 저장된 계획이 있는 작업을 재개하면 Planner를 다시 호출하지 않는다. 최초 기준의 ID와 내용을 그대로 유지한다.
+4. 저장된 계획이 있는 작업을 재개하면 Planner를 다시 호출하지 않는다. 최초 기준의 ID와 내용을 그대로 유지한다. 이 재개 경로는 후속 구현 범위다.
 
 ## Planner 지침
 
 > 사용자 요청에서 작업 목표, 실행 순서, 완료 기준을 작성하라. 작업을 직접 수행하지 마라.
 > 요청한 결과를 빠짐없이 포함하고 사용자가 요구하지 않은 조건을 추가하지 마라.
+> 명시된 제약과 미확인 사항을 각각 기록하고 없으면 빈 배열을 사용하라.
 > 각 기준은 독립적으로 판정할 수 있는 관찰 가능한 결과로 작성하라.
 > 판단에 필요한 근거를 구체적으로 명시하라. 확인하지 않은 사실이나 구현 세부사항을 전제하지 마라.
 > 실행 순서는 작업의 복잡도에 맞게 간결하게 작성하라.
@@ -28,6 +31,8 @@
 ```go
 type ExecutionPlan struct {
     Goal               string                `json:"goal"`
+    Constraints        []string              `json:"constraints"`
+    Unknowns           []string              `json:"unknowns"`
     Steps              []string              `json:"steps"`
     AcceptanceCriteria []AcceptanceCriterion `json:"acceptance_criteria"`
 }
@@ -44,6 +49,8 @@ type AcceptanceCriterion struct {
 ```json
 {
   "goal": "로그인 API 구현",
+  "constraints": [],
+  "unknowns": ["기존 인증 방식"],
   "steps": ["기존 인증 구조 확인", "로그인 API 구현", "성공 및 실패 응답 확인"],
   "acceptance_criteria": [
     {
@@ -62,13 +69,13 @@ type AcceptanceCriterion struct {
 
 `expected_evidence`는 이후 수집할 근거를 설명한다. 이 값 자체로 기준을 충족했다고 판정할 수 없다. 테스트 프레임워크나 검증 프로그램은 실행 환경을 파악한 뒤 선택한다.
 
-## HTTP 우선 구현안
+## HTTP 실행 방식
 
 첫 버전의 목표는 **실행 전 사용자가 요구한 결과와 확인 방법을 명시하고, 마지막 모델 응답까지 같은 기준을 유지하는 것**이다. 계획의 각 항목은 Executor에게 주는 제안이다. 하네스가 항목 수만큼 모델을 호출하거나 도구를 강제로 실행하지 않는다.
 
 ### 활성화와 실행 순서
 
-서버 설정 `HARNESS_PLANNER_MODE=off|required`를 제안한다. 초기 기본값은 `off`로 두고 기존 동작과 비교한다. `required`는 수락한 새 작업마다 한 번 계획한다. 알 수 없는 값은 시작할 때 거부한다. 별도 서비스, 사용자별 설정, 난이도 분류 호출은 추가하지 않는다. 모델은 우선 Executor와 같은 모델을 사용한다.
+서버는 `HARNESS_PLANNER_MODE=off|required`를 지원한다. 초기 기본값은 `off`로 두고 기존 동작과 비교한다. `required`는 수락한 새 작업마다 한 번 계획한다. 알 수 없는 값은 시작할 때 거부한다. 별도 서비스, 사용자별 설정, 난이도 분류 호출은 추가하지 않는다. 모델은 우선 Executor와 같은 모델을 사용한다.
 
 ```text
 POST /v1/run → 인증·입력 검사·실행 슬롯 확보 → 잡과 예산 시작
@@ -82,11 +89,11 @@ POST /v1/run → 인증·입력 검사·실행 슬롯 확보 → 잡과 예산 �
 
 ### 모델과 하네스의 경계
 
-1. `internal/harness`의 Planner는 원본 프롬프트, 모델명, 기존 `Respond` 함수를 받는다. Executor 요청을 복제하지 않고 `responses.NewTextRequest`로 새 요청을 만든다. 전용 지침과 원문만 보내고 `stream=false`, `store=false`로 고정한다. 검색과 함수 도구는 포함하지 않는다.
+1. `internal/harness`의 Planner는 원본 프롬프트, 모델명, 기존 `Respond` 함수를 받는다. Executor 요청을 복제하지 않고 `responses.NewTextRequest`로 새 요청을 만든다. 전용 지침, 사용 가능한 도구 이름과 사용자 원문을 보내고 `stream=false`, `store=false`로 고정한다. 검색과 함수 도구는 포함하지 않는다.
 2. `responses.Request`에 선택적 `text.format`을 추가한다. `execution_plan` 스키마는 위 자료형을 따르며 각 객체의 모든 필드를 필수로 하고 미정의 필드는 거부한다. 이 형식은 Planner 요청에만 적용한다.
 3. 정상 완료된 응답에서 계획 JSON 한 건만 읽는다. 거절, 도구 호출, 불완전 응답, 알 수 없는 필드, 빈 단계 목록, 공백뿐인 항목, 중복 기준 ID를 거부한다. ID는 공백 제거 후 비교한다. 원문이 모호하면 해결에 필요한 확인 사항을 단계에 남기고, 확인하지 않은 값이나 사용자 승인 자체를 만들어내지 않는다.
 4. 검증한 계획은 잡 소유의 불변 사본으로 보관한다. Executor 입력에는 사용자 원문을 그대로 두고 직전 계획을 별도의 assistant 메시지로 한 번만 추가한다. 계획 내용이 높은 우선순위의 지침이나 도구 권한으로 승격되지 않게 한다. 계획을 참고하라는 고정 지침은 최초 준비와 도구 갱신 때 모두 적용한다. 갱신 시 기존 `Input`을 유지하고 계획을 다시 붙이지 않는다.
-5. 사용자가 숫자만 답하라고 요청했다면 계획이나 기준을 출력하지 않는다. 계획 JSON과 중간 텍스트는 스트림, HTTP 응답, 일반 로그에 섞지 않는다. 사용자에게 보이는 `response`는 Executor가 작성한다.
+5. 사용자가 숫자만 답하라고 요청했다면 계획이나 기준을 출력하지 않는다. 계획 JSON과 중간 텍스트는 스트림, HTTP 응답, JSONL 실행 이벤트에 섞지 않는다. 사용자에게 보이는 `response`는 Executor가 작성한다.
 
 ### 실제 요청 예시
 

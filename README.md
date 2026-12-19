@@ -4,6 +4,8 @@ Go로 OpenAI Responses API를 직접 호출하는 HTTP 에이전트입니다. �
 
 [로컬 실행](#로컬-실행) · [하네스 가이드](custom-harness/README.md)
 
+HTTP 서버에서 [Planner](custom-harness/docs/planner.md)를 사용하려면 `HARNESS_PLANNER_MODE=required`를 설정합니다. 기본값은 `off`입니다. 활성화하면 실행 전 모델을 한 번 더 호출해 계획과 완료 기준을 생성합니다. 유효한 계획을 얻지 못하면 실행을 중단합니다. HTTP 응답의 `usage`에는 두 단계의 사용량이 합산됩니다.
+
 ## 실행 구조
 
 ```mermaid

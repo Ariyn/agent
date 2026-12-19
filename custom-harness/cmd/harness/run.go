@@ -23,6 +23,7 @@ const browserInstructions = "Use the available Playwright tools to inspect the r
 var workspaceHandlers = map[string]func(*os.Root) harness.Function{"read_file": harness.ReadFile}
 
 type runConfig struct {
+	requirePlan      bool
 	model            string
 	instructions     string
 	apiKey           string
@@ -210,7 +211,7 @@ func (config runConfig) connectMCP(ctx context.Context, name string) (binder har
 func (initial *runConfig) run(ctx context.Context, prompt string, emit func(harness.Event)) (result harness.Result, err error) {
 	config := *initial
 	ctx, ledger := budget.Start(ctx, config.budget)
-	if ledger != nil {
+	if ledger != nil || config.requirePlan {
 		var id string
 		if job := telemetry.FromContext(ctx); job != nil {
 			id = job.ID
@@ -224,6 +225,8 @@ func (initial *runConfig) run(ctx context.Context, prompt string, emit func(harn
 			event.RunID, event.Seq = id, seq
 			sink(event)
 		}
+	}
+	if ledger != nil {
 		_, phase := telemetry.Begin(ctx, "harness.budget", "budget", "", nil)
 		defer func() {
 			summary := ledger.Summary()
@@ -284,6 +287,15 @@ func (initial *runConfig) run(ctx context.Context, prompt string, emit func(harn
 	closeTools = cleanup
 
 	respond := config.respond
+	if config.requirePlan {
+		usage, planErr := harness.Plan(ctx, prompt, &request, respond, emit)
+		if planErr != nil {
+			return result, planErr
+		}
+		// A tool refresh rebuilds instructions but retains the original input.
+		config.instructions += harness.PlanInstructions
+		defer func() { result.AddUsage(usage) }()
+	}
 	state := config.roundTools
 	if state == nil {
 		return harness.Run(ctx, request, respond, functions, emit)
