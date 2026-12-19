@@ -30,6 +30,18 @@ flowchart LR
 
 실행 과정을 따라가려면 [HTTP 요청 처리](custom-harness/internal/httpapi/) → [실행 루프](custom-harness/internal/harness/loop.go) → [Responses API 클라이언트](custom-harness/internal/responses/) 순으로 읽을 수 있습니다. [관측성 코드](custom-harness/internal/telemetry/)는 작업별 로그와 트레이스를 연결하고 실행 지표를 수집합니다.
 
+## GHCR 이미지
+
+`main`에 푸시하면 GitHub Actions가 Go 테스트와 HTTP 컨테이너 점검을 거쳐 Linux amd64 및 arm64 이미지를 게시합니다. 태그에는 전체 커밋 SHA를 사용합니다. 아래 명령은 게시가 완료된 커밋에서 실행합니다. 호스트 환경에 `OPENAI_API_KEY`, `AGENT_API_TOKEN`, `OPENAI_MODEL`을 먼저 설정하세요.
+
+```sh
+docker run --rm -p 127.0.0.1:8081:8081 \
+  -e OPENAI_API_KEY -e AGENT_API_TOKEN -e OPENAI_MODEL \
+  "ghcr.io/ariyn/agent:sha-$(git rev-parse HEAD)"
+```
+
+상태 확인 주소는 `http://127.0.0.1:8081/healthz`입니다. 기본 이미지에는 Go 실행 파일과 CA 인증서만 포함합니다. Playwright MCP에는 별도의 브라우저 실행 환경이 필요합니다.
+
 ## 로컬 실행
 
 ### API 키 없이 첫 요청 살펴보기

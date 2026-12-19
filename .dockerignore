@@ -1,5 +1,12 @@
-*
-!package.json
-!pnpm-lock.yaml
-!src/
-!src/**
+**
+!custom-harness/
+!custom-harness/go.mod
+!custom-harness/go.sum
+!custom-harness/cmd/
+!custom-harness/cmd/harness/
+!custom-harness/cmd/harness/*.go
+!custom-harness/cmd/harness/tools.default.json
+!custom-harness/internal/
+!custom-harness/internal/**/
+!custom-harness/internal/**/*.go
+**/*_test.go
