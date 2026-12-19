@@ -257,4 +257,4 @@ curl -fsS http://127.0.0.1:8081/healthz
 
 `POST /v1/run`은 `response`와 전체 모델 왕복의 `usage`를 반환한다. 웹 검색이나 Playwright를 켜면 각각 `webSearches`, `toolCalls`도 포함한다. 서비스는 요청 본문 16 KiB, 인스턴스당 동시 실행 1건, 요청당 120초 제한과 기존 오류 응답을 적용한다.
 
-`go -C custom-harness test ./...`로 도구 왕복, 파일 경계, SSE와 취소, HTTP 계약을 검증할 수 있다. SDK 서비스와 비교하려면 [기존 평가 실행기](../evals/run.py)의 `--url`을 각 서비스의 `/v1/run`에 지정한다. 이어지는 실습은 [로드맵](docs/roadmap.md)을 참고한다.
+`go -C custom-harness test ./...`로 도구 왕복, 파일 경계, SSE와 취소, HTTP 계약을 검증할 수 있다. [검색 평가 실행기](../evals/run.py)는 기본적으로 로컬 8081 포트의 `/v1/run`을 호출한다. 이어지는 실습은 [로드맵](docs/roadmap.md)을 참고한다.

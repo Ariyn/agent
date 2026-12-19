@@ -1,5 +1,5 @@
 {
-  "name": "codex-agent",
+  "name": "harness-playwright-mcp",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -8,13 +8,11 @@
     "node": ">=24"
   },
   "scripts": {
-    "start": "node --env-file-if-exists=.env src/server.ts",
     "test:browser": "node --test test/playwright-mcp.test.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@openai/codex-sdk": "0.175.0",
     "playwright": "1.65.2",
     "zod": "^4.6.7"
   },

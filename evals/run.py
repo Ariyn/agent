@@ -101,7 +101,7 @@ def evaluate(case, run):
 def main():
     parser = argparse.ArgumentParser(description="Run or review a saved agent evaluation.")
     parser.add_argument("--case", type=Path, default=Path(__file__).with_name("necron-parade-ready.json"))
-    parser.add_argument("--url", default="http://127.0.0.1:8080/v1/run")
+    parser.add_argument("--url", default="http://127.0.0.1:8081/v1/run")
     parser.add_argument("--label", help="Name of the server configuration used for this run")
     parser.add_argument("--replay", type=Path, help="Score a saved capture without sending a request")
     parser.add_argument("--out", type=Path, required=True)
