@@ -32,7 +32,7 @@ flowchart LR
 
 ## GHCR 이미지
 
-`main`에 푸시하면 GitHub Actions가 Go 테스트와 HTTP 컨테이너 점검을 거쳐 Linux amd64 및 arm64 이미지를 게시합니다. 태그에는 전체 커밋 SHA를 사용합니다. 공식 GHCR 패키지는 비공개입니다. 패키지 읽기 권한이 있는 계정으로 `docker login ghcr.io`를 마친 뒤 게시가 완료된 커밋에서 아래 명령을 실행합니다. 호스트 환경에 `OPENAI_API_KEY`, `AGENT_API_TOKEN`, `OPENAI_MODEL`을 먼저 설정하세요.
+`main`에 푸시하면 GitHub Actions가 Go 테스트와 HTTP 컨테이너 점검을 거쳐 Linux amd64 및 arm64 이미지를 게시합니다. 태그에는 전체 커밋 SHA를 사용합니다. 워크플로는 기존 GHCR 패키지의 비공개 상태를 확인한 경우에만 게시합니다. 패키지 읽기 권한이 있는 계정으로 `docker login ghcr.io`를 마친 뒤 게시가 완료된 커밋에서 아래 명령을 실행합니다. 호스트 환경에 `OPENAI_API_KEY`, `AGENT_API_TOKEN`, `OPENAI_MODEL`을 먼저 설정하세요.
 
 ```sh
 docker run --rm -p 127.0.0.1:8081:8081 \
