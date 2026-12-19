@@ -11,6 +11,8 @@
 1. [최초 요청에서 완료 기준 생성](planner.md) — Planner가 목표, 실행 계획, 완료 기준과 예상 근거를 정의한다.
 2. [최종 답변에서 실행 근거 수집](evidence.md) — Executor가 실행 결과를 선별해 자연어 근거와 Step ID를 함께 제시한다.
 
+[HTTP 작업을 위한 Supabase 저장소 설계](supabase.md)는 작업 재개와 근거 조회를 위한 저장 방식, 인증 경계, 장애 복구 기준을 정의한다.
+
 실행 지표와 eBPF 검토는 [관측성 설계](observability.md)에, 잡별 샘플링과 기록 형식은 [잡 단위 로그와 트레이스 설계](job-logs-and-traces.md)에 정리했다.
 
 Go로 최소 루프를 읽는 순서는 [Function calling](responses-api/function-calling.md) → [Responses streaming events](responses-api/streaming-events.md) → [Pi agent-loop.ts](pi/agent-loop.md)다.
