@@ -10,8 +10,8 @@ const host = process.env.HOST || "127.0.0.1";
 const port = Number(process.env.PORT ?? "8080");
 const apiToken = process.env.AGENT_API_TOKEN?.trim();
 
-if (!process.env.CODEX_API_KEY?.trim() || !apiToken) {
-  throw new Error("Set CODEX_API_KEY and AGENT_API_TOKEN before starting the service");
+if (!process.env.OPENAI_API_KEY?.trim() || !apiToken) {
+  throw new Error("Set OPENAI_API_KEY and AGENT_API_TOKEN before starting the service");
 }
 if (/\s/.test(apiToken)) {
   throw new Error("AGENT_API_TOKEN must be a single token");

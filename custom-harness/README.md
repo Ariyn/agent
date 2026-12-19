@@ -228,15 +228,31 @@ go -C custom-harness run ./cmd/harness -model gpt-6-luna \
 
 ## HTTP 서비스
 
-`AGENT_API_TOKEN`을 환경이나 `.env`에 설정하고, 기존 SDK 서비스를 비교 기준으로 실행할 수 있도록 별도 포트에 띄운다.
+저장소 루트에서 다음 명령으로 기존 `.env`가 없을 때만 예시 파일을 복사한다.
+
+```sh
+(umask 077; test -f .env || cp .env.example .env)
+```
+
+루트 `.env`의 `OPENAI_API_KEY`에 OpenAI API 키를, `AGENT_API_TOKEN`에 `openssl rand -hex 32`로 생성한 값을 넣는다. 아래 예제는 서버와 클라이언트가 같은 파일을 읽도록 서버에 루트 파일을 명시한다.
 
 ```sh
 go -C custom-harness run ./cmd/harness -model gpt-6-luna \
-  -listen 127.0.0.1:8081 -events /tmp/harness-http-events.jsonl
+  -env-file ../.env -listen 127.0.0.1:8081 -events /tmp/harness-http-events.jsonl
+```
+
+다른 터미널에서 저장소 루트로 이동해 실행한다. 괄호 안에서만 직접 작성한 셸 호환 `.env`를 읽는다. 서버를 실행한 환경에서 `AGENT_API_TOKEN`을 별도로 지정했다면 같은 값을 사용한다.
+
+```sh
 curl -fsS http://127.0.0.1:8081/healthz
-curl -fsS http://127.0.0.1:8081/v1/run \
-  -H "Authorization: Bearer $AGENT_API_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"prompt":"Reply with only OK."}'
+(
+  . ./.env || exit 1
+  : "${AGENT_API_TOKEN:?Set AGENT_API_TOKEN in .env}"
+  printf 'Authorization: Bearer %s\n' "$AGENT_API_TOKEN" |
+    curl -fsS http://127.0.0.1:8081/v1/run \
+      -H @- -H 'Content-Type: application/json' \
+      -d '{"prompt":"Reply with only OK."}'
+)
 ```
 
 `POST /v1/run`은 `response`와 전체 모델 왕복의 `usage`를 반환한다. 웹 검색이나 Playwright를 켜면 각각 `webSearches`, `toolCalls`도 포함한다. 서비스는 요청 본문 16 KiB, 인스턴스당 동시 실행 1건, 요청당 120초 제한과 기존 오류 응답을 적용한다.

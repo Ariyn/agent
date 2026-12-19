@@ -12,7 +12,9 @@ pnpm typecheck
 (umask 077; test -f .env || cp .env.example .env)
 ```
 
-`.env`에 OpenAI API 키인 `CODEX_API_KEY`와 서비스 호출에 사용할 `AGENT_API_TOKEN`을 설정한 뒤 `pnpm start`를 실행합니다. 토큰은 `openssl rand -hex 32`로 생성할 수 있습니다. 모델을 지정하려면 `CODEX_MODEL`을 설정합니다.
+TypeScript SDK 서비스와 [Go 하네스](custom-harness/README.md#http-서비스)는 저장소 루트의 `.env`에 설정한 `OPENAI_API_KEY`를 함께 사용합니다. 두 HTTP 서비스 모두 요청 인증에 `AGENT_API_TOKEN`을 사용합니다. `openssl rand -hex 32`로 생성한 값을 이 항목에 넣습니다. 모델을 지정하려면 `CODEX_MODEL`을 설정합니다.
+
+`pnpm start`로 SDK 서비스를 시작한 뒤, 다른 터미널에서 저장소 루트로 이동해 다음 명령을 실행합니다.
 
 ```sh
 curl -fsS http://127.0.0.1:8080/healthz

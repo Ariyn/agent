@@ -1,4 +1,6 @@
 node_modules/
+.pnpm-store/
+/supabase-*.yaml
 .env
 .env.*
 !.env.example

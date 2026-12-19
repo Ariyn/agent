@@ -36,7 +36,7 @@ export async function runAgent(prompt: string, signal: AbortSignal) {
     await Promise.all([mkdir(codexHome), mkdir(workspace)]);
     signal.throwIfAborted();
     const codex = new Codex({
-      apiKey: process.env.CODEX_API_KEY?.trim(),
+      apiKey: process.env.OPENAI_API_KEY?.trim(),
       env: {
         HOME: home,
         CODEX_HOME: codexHome,
