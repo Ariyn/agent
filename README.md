@@ -32,13 +32,15 @@ flowchart LR
 
 ## GHCR 이미지
 
-`main`에 푸시하면 GitHub Actions가 Go 테스트와 HTTP 컨테이너 점검을 거쳐 Linux amd64 및 arm64 이미지를 게시합니다. 태그에는 전체 커밋 SHA를 사용합니다. 아래 명령은 게시가 완료된 커밋에서 실행합니다. 호스트 환경에 `OPENAI_API_KEY`, `AGENT_API_TOKEN`, `OPENAI_MODEL`을 먼저 설정하세요.
+`main`에 푸시하면 GitHub Actions가 Go 테스트와 HTTP 컨테이너 점검을 거쳐 Linux amd64 및 arm64 이미지를 게시합니다. 태그에는 전체 커밋 SHA를 사용합니다. 공식 GHCR 패키지는 비공개입니다. 패키지 읽기 권한이 있는 계정으로 `docker login ghcr.io`를 마친 뒤 게시가 완료된 커밋에서 아래 명령을 실행합니다. 호스트 환경에 `OPENAI_API_KEY`, `AGENT_API_TOKEN`, `OPENAI_MODEL`을 먼저 설정하세요.
 
 ```sh
 docker run --rm -p 127.0.0.1:8081:8081 \
   -e OPENAI_API_KEY -e AGENT_API_TOKEN -e OPENAI_MODEL \
   "ghcr.io/ariyn/agent:sha-$(git rev-parse HEAD)"
 ```
+
+패키지 권한이 없어도 저장소 루트에서 `docker build -t harness:local .`로 빌드할 수 있습니다. 위 명령의 이미지 이름을 `harness:local`로 바꾸면 됩니다.
 
 상태 확인 주소는 `http://127.0.0.1:8081/healthz`입니다. 기본 이미지에는 Go 실행 파일과 CA 인증서만 포함합니다. Playwright MCP에는 별도의 브라우저 실행 환경이 필요합니다.
 
