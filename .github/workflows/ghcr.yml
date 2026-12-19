@@ -39,16 +39,12 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Require an existing private container package
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Require anonymous pull access to the public package
         run: |
-          package="${GITHUB_REPOSITORY#*/}"
-          visibility=$(gh api "users/$GITHUB_REPOSITORY_OWNER/packages/container/${package,,}" --jq .visibility)
-          if [ "$visibility" != private ]; then
-            echo "::error::Publishing requires a private GHCR package."
-            exit 1
-          fi
+          repo="${GITHUB_REPOSITORY,,}"
+          token=$(curl -fsS --retry 3 "https://ghcr.io/token?service=ghcr.io&scope=repository:$repo:pull" | jq -er '.token')
+          curl -fsS --retry 3 -H "Authorization: Bearer $token" "https://ghcr.io/v2/$repo/tags/list" |
+            jq -e --arg repo "$repo" '.name == $repo and (.tags | length > 0)'
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
       - name: Push multi-platform image
         env:
