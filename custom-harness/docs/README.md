@@ -6,7 +6,10 @@
 
 [계획과 완료 기준 실험](plan-and-acceptance-experiment.md)은 사전에 생성한 기준으로 Go CLI 검색 결과를 평가한 실행을 기록한다.
 
-[최초 요청에서 완료 기준 생성](planner.md)은 Planner의 출력 형식과 실행 루프, 예산, 체크포인트 연동 방식을 정의한다.
+작업 완료 판단의 두 단계는 설계를 확정했으며 구현 전이다.
+
+1. [최초 요청에서 완료 기준 생성](planner.md) — Planner가 목표, 실행 계획, 완료 기준과 예상 근거를 정의한다.
+2. [최종 답변에서 실행 근거 수집](evidence.md) — Executor가 실행 결과를 선별해 자연어 근거와 Step ID를 함께 제시한다.
 
 실행 지표와 eBPF 검토는 [관측성 설계](observability.md)에, 잡별 샘플링과 기록 형식은 [잡 단위 로그와 트레이스 설계](job-logs-and-traces.md)에 정리했다.
 
