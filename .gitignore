@@ -1,5 +1,6 @@
 node_modules/
 .pnpm-store/
+/deploy/
 /supabase-*.yaml
 .env
 .env.*
