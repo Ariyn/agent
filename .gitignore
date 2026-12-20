@@ -1,6 +1,7 @@
 node_modules/
 .pnpm-store/
 /deploy/
+/AGENTS.override.md
 /supabase-*.yaml
 .env
 .env.*
