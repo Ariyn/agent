@@ -25,6 +25,7 @@ type observation struct {
 }
 type evidenceKey struct{}
 type Evidence struct {
+	attempts []attempt
 	records  []observation
 	seen     map[string]bool
 	overflow bool
@@ -56,6 +57,9 @@ func (e *Evidence) tool(s Step, output string, err error) string {
 		return output
 	}
 	id := fmt.Sprintf("S%d", s.Seq)
+	if len(e.attempts) > 0 {
+		id = "R" + id[1:]
+	}
 	e.add(observation{ID: id, Kind: "tool", Source: s.Tool, Success: err == nil, Body: output})
 	return "[" + id + "]\n" + output
 }

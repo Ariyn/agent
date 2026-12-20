@@ -17,12 +17,15 @@ Check format and recompute arithmetic. A confirmed violation or omission is unme
 
 // Verify reports diagnostics only. The caller owns the answer and aggregates usage.
 func (e *Evidence) Verify(ctx context.Context, model, prompt string, plan ExecutionPlan, answer string, respond Respond, emit func(Event)) *responses.Usage {
+	index := len(e.attempts)
+	e.attempts = append(e.attempts, attempt{answer: answer})
 	records := e.snapshot(answer)
-	ctx, phase := telemetry.Begin(ctx, "harness.verify", "verify", "verify", telemetry.Fields{"model": model, "evidence_count": len(records)})
+	ctx, phase := telemetry.Begin(ctx, "harness.verify", "verify", "verify", telemetry.Fields{"model": model, "attempt": index, "evidence_count": len(records)})
 	fields := telemetry.Fields{}
 	event, status := "verification.failed", "verification_error"
 	var err error
 	defer func() {
+		e.attempts[index].status = status
 		fields["verdict"] = status
 		emit(Event{Type: event, Status: status})
 		phase.EndAs(event, err, fields)
@@ -105,6 +108,7 @@ func (e *Evidence) Verify(ctx context.Context, model, prompt string, plan Execut
 	if err != nil {
 		return u
 	}
+	e.attempts[index].report = v
 	event, status = "verification.completed", verdict
 	counts := map[string]int{"met": 0, "unmet": 0, "unverifiable": 0}
 	for _, c := range v.Checks {

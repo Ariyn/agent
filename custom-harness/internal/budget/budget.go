@@ -96,13 +96,14 @@ type Summary struct {
 // Ledger belongs to one job. The model stream and tool dispatcher update it
 // synchronously, including tool preparation and refresh.
 type Ledger struct {
-	config      *Config
-	spent       int
-	webReserve  int
-	unconfirmed int
-	overLimit   int
-	finalReason string
-	actions     map[string]Usage
+	config        *Config
+	spent         int
+	repairReserve int
+	webReserve    int
+	unconfirmed   int
+	overLimit     int
+	finalReason   string
+	actions       map[string]Usage
 }
 
 type ledgerKey struct{}
@@ -147,7 +148,7 @@ func (l *Ledger) Available() int {
 	if l.overLimit > 0 {
 		return 0
 	}
-	return l.remaining() - l.Weight(ModelRequest) - l.webReserve
+	return l.remaining() - l.Weight(ModelRequest) - l.webReserve - l.repairReserve
 }
 
 func (l *Ledger) WebOverrun() bool { return l.overLimit > 0 }
@@ -247,4 +248,16 @@ func SpendVerification(ctx context.Context) error {
 		l.charge(ctx, ModelRequest, 1)
 	}
 	return nil
+}
+
+// ReserveRecheck leaves one model call for judging the repaired answer.
+func (l *Ledger) ReserveRecheck() (func(), bool) {
+	if l == nil {
+		return func() {}, true
+	}
+	if l.Available() < l.Weight(ModelRequest) {
+		return nil, false
+	}
+	l.repairReserve = l.Weight(ModelRequest)
+	return func() { l.repairReserve = 0 }, true
 }

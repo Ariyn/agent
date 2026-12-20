@@ -25,6 +25,7 @@ var workspaceHandlers = map[string]func(*os.Root) harness.Function{"read_file": 
 type runConfig struct {
 	requirePlan         bool
 	observeVerification bool
+	repair              bool
 	agentToken          string
 	model               string
 	instructions        string
@@ -304,7 +305,7 @@ func (initial *runConfig) run(ctx context.Context, prompt string, emit func(harn
 			request.Instructions += harness.EvidenceInstructions
 			defer func() {
 				if err == nil && ctx.Err() == nil && result.Response.Text() != "" {
-					result.AddUsage(evidence.Verify(ctx, config.model, prompt, plan, result.Response.Text(), respond, emit))
+					evidence.Review(ctx, config.model, prompt, plan, &result, respond, emit, config.repair, config.webSearchMode == "live" && webEnabled(request))
 				}
 			}()
 		}
@@ -352,4 +353,13 @@ func (config runConfig) respond(ctx context.Context, request responses.Request, 
 		return responses.Stream(ctx, config.client, responses.Endpoint, config.apiKey, request, observe)
 	}
 	return responses.Create(ctx, config.client, responses.Endpoint, config.apiKey, request)
+}
+
+func webEnabled(req responses.Request) bool {
+	for _, tool := range req.Tools {
+		if _, ok := tool.(responses.WebSearchTool); ok {
+			return true
+		}
+	}
+	return false
 }

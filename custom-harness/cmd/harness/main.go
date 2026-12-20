@@ -216,14 +216,24 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (err erro
 		}
 		switch configValue(dotenv, "HARNESS_VERIFIER_MODE") {
 		case "", "off":
-		case "observe":
+		case "observe", "repair":
 			if !config.requirePlan {
-				return errors.New("HARNESS_VERIFIER_MODE=observe requires HARNESS_PLANNER_MODE=required")
+				return errors.New("HARNESS_VERIFIER_MODE requires HARNESS_PLANNER_MODE=required")
 			}
 			config.observeVerification = true
+			config.repair = configValue(dotenv, "HARNESS_VERIFIER_MODE") == "repair"
+			if config.repair {
+				switch configValue(dotenv, "HARNESS_REPAIR_MAX_ATTEMPTS") {
+				case "", "1":
+				case "0":
+					config.repair = false
+				default:
+					return errors.New("HARNESS_REPAIR_MAX_ATTEMPTS must be 0 or 1")
+				}
+			}
 			config.agentToken = configValue(dotenv, "AGENT_API_TOKEN")
 		default:
-			return errors.New("HARNESS_VERIFIER_MODE must be off or observe")
+			return errors.New("HARNESS_VERIFIER_MODE must be off, observe or repair")
 		}
 	}
 	if *dryRun || *listen != "" {
