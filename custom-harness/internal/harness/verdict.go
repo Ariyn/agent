@@ -17,6 +17,7 @@ const verificationFormat = `{
 "requires_observation":{"type":"boolean"}}}}}}}`
 
 type check struct {
+	unassessed bool
 	Target     string   `json:"target"`
 	Comparison string   `json:"comparison"`
 	ID         string   `json:"criterion_id"`
@@ -27,9 +28,10 @@ type check struct {
 	External   *bool    `json:"requires_observation"`
 }
 type verification struct {
-	warnings []verificationFailure
-	Checks   []check  `json:"checks"`
-	Gaps     []string `json:"request_gaps"`
+	received, ignored int
+	warnings          []verificationFailure
+	Checks            []check  `json:"checks"`
+	Gaps              []string `json:"request_gaps"`
 }
 
 // Only fixed codes and one-based positions cross the telemetry boundary.
@@ -54,9 +56,10 @@ func (v *verification) validate(text string, criteria []AcceptanceCriterion, rec
 	if !validItems(v.Gaps) {
 		return "", &verificationFailure{reason: "invalid_request_gaps"}
 	}
-	if len(v.Checks) != len(criteria) {
-		return "", &verificationFailure{reason: "check_count_mismatch"}
+	if v.Checks == nil {
+		return "", &verificationFailure{reason: "missing_checks"}
 	}
+	v.align(criteria)
 	refs := map[string]observation{"answer": {}, "request": {}}
 	for _, o := range records {
 		refs[o.ID] = o
@@ -64,6 +67,10 @@ func (v *verification) validate(text string, criteria []AcceptanceCriterion, rec
 	revision, unknown := len(v.Gaps) > 0, false
 	for i := range v.Checks {
 		c := &v.Checks[i]
+		if c.unassessed {
+			unknown = true
+			continue
+		}
 		fail := func(reason string) (string, error) { return "", &verificationFailure{reason: reason, check: i + 1} }
 		switch c.Comparison {
 		case "initial", "better", "same", "worse":
@@ -71,8 +78,6 @@ func (v *verification) validate(text string, criteria []AcceptanceCriterion, rec
 			return fail("invalid_comparison")
 		}
 		switch {
-		case c.ID != criteria[i].ID:
-			return fail("criterion_id_mismatch")
 		case strings.TrimSpace(c.Finding) == "":
 			return fail("missing_finding")
 		case c.Next == nil:
@@ -132,4 +137,39 @@ func (v *verification) validate(text string, criteria []AcceptanceCriterion, rec
 		return "inconclusive", nil
 	}
 	return "verified", nil
+}
+
+// align preserves planner order for repair and comparison. Neither the first
+// nor the last occurrence of a duplicate is a trustworthy tie-breaker.
+func (v *verification) align(criteria []AcceptanceCriterion) {
+	v.received = len(v.Checks)
+	positions := make(map[string]int, len(criteria))
+	for i, c := range criteria {
+		positions[c.ID] = i
+	}
+	ordered := make([]check, len(criteria))
+	counts := make([]int, len(criteria))
+	for _, c := range v.Checks {
+		i, ok := positions[c.ID]
+		if !ok {
+			v.ignored++
+			continue
+		}
+		counts[i]++
+		ordered[i] = c
+	}
+	for i, n := range counts {
+		if n == 1 {
+			continue
+		}
+		reason := "missing_criterion"
+		if n > 1 {
+			reason = "duplicate_criterion"
+		}
+		v.warnings = append(v.warnings, verificationFailure{reason: reason, check: i + 1})
+		next := "Assess this criterion against the original request and evidence."
+		external := true
+		ordered[i] = check{unassessed: true, ID: criteria[i].ID, Status: "unverifiable", Refs: []string{}, Comparison: "initial", Finding: "No unique assessment for this criterion.", Next: &next, External: &external}
+	}
+	v.Checks = ordered
 }

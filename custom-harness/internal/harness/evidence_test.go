@@ -63,7 +63,7 @@ func TestVerdict(t *testing.T) {
 	}
 	const base = `{"checks":[{"criterion_id":"AC1","target":"","comparison":"initial","status":"met","refs":["answer","W1"],"finding":"stock","next_action":"check","requires_observation":true}],"request_gaps":[]}`
 	for _, tc := range []struct{ from, to, want string }{
-		{"initial", "better", "inconclusive"}, {"W1", "W1", "inconclusive"}, {"W1", "S2", "verified"}, {"W1", "S3", "inconclusive"}, {"W1", "S4", "inconclusive"}, {"W1", "S99", "inconclusive"}, {"AC1", "AC2", ""}, {"met", "unmet", "needs_revision"}, {"true", "false", "verified"}, {"[]", `["gap"]`, "needs_revision"}, {`"next_action":"check",`, "", ""},
+		{"initial", "better", "inconclusive"}, {"W1", "W1", "inconclusive"}, {"W1", "S2", "verified"}, {"W1", "S3", "inconclusive"}, {"W1", "S4", "inconclusive"}, {"W1", "S99", "inconclusive"}, {"AC1", "AC2", "inconclusive"}, {"met", "unmet", "needs_revision"}, {"true", "false", "verified"}, {"[]", `["gap"]`, "needs_revision"}, {`"next_action":"check",`, "", ""},
 	} {
 		var v verification
 		got, err := v.validate(strings.Replace(base, tc.from, tc.to, 1), []AcceptanceCriterion{{ID: "AC1"}}, []observation{{ID: "W1", Kind: "search"}, {ID: "S2", Kind: "tool", Success: true, Body: "available"}, {ID: "S3", Kind: "tool", Success: true, Body: "available", Truncated: true}, {ID: "S4", Kind: "tool", Body: "failed"}})
@@ -104,20 +104,16 @@ func TestVerificationFailureReasons(t *testing.T) {
 	const base = `{"checks":[{"criterion_id":"AC1","target":"","comparison":"initial","status":"met","refs":["answer"],"finding":"ok","next_action":"","requires_observation":false}],"request_gaps":[]}`
 	for _, tc := range []struct{ from, to, reason string }{
 		{`"ok"`, `""`, "missing_finding"},
-		{"AC1", "AC2", "criterion_id_mismatch"},
 		{`["answer"]`, `null`, "missing_refs"},
 		{`"met"`, `"unmet"`, "empty_next_action"},
 		{`"initial"`, `"unknown"`, "invalid_comparison"},
 		{`"met"`, `"unknown"`, "invalid_status"},
 		{`"checks"`, `"bad-key"`, "invalid_schema"},
 		{`"checks"`, `checks`, "invalid_json"},
-		{`"checks":[`, `"checks":[`, "check_count_mismatch"},
+		{base, `{"checks":null,"request_gaps":[]}`, "missing_checks"},
 	} {
 		t.Run(tc.reason, func(t *testing.T) {
 			criteria := []AcceptanceCriterion{{ID: "AC1"}}
-			if tc.reason == "check_count_mismatch" {
-				criteria = append(criteria, AcceptanceCriterion{ID: "AC2"})
-			}
 			var v verification
 			_, err := v.validate(strings.Replace(base, tc.from, tc.to, 1), criteria, nil)
 			if f, ok := err.(*verificationFailure); !ok || f.reason != tc.reason || strings.Contains(f.Error(), "sensitive-value") {
@@ -195,5 +191,57 @@ func TestSnapshotsRebuildFromExecutionLog(t *testing.T) {
 	second := e.snapshot("[S4]")
 	if second[3].Body != content || second[3].At != first[3].At || len(first) != 5 || second[5].ID != "R2" || second[5].Body != "new result" || len(e.records[2].Body) != 16000 {
 		t.Fatal("snapshot changed the execution history")
+	}
+}
+
+func TestVerdictMatchesByCriterionID(t *testing.T) {
+	criteria := []AcceptanceCriterion{{ID: "AC1"}, {ID: "AC2"}, {ID: "AC3"}, {ID: "AC4"}, {ID: "AC5"}}
+	for _, tc := range []struct {
+		name    string
+		ids     []string
+		ignored int
+		reason  string
+	}{
+		{"extra", []string{"AC5", "private-extra", "AC2", "AC3", "AC1", "AC4"}, 1, ""},
+		{"duplicate", []string{"AC3", "AC1", "AC3", "AC4", "AC2", "AC5"}, 0, "duplicate_criterion"},
+		{"missing", []string{"AC5", "AC2", "AC1", "AC4"}, 0, "missing_criterion"},
+		{"substitution", []string{"AC5", "AC2", "private-extra", "AC1", "AC4"}, 1, "missing_criterion"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := verification{Gaps: []string{}}
+			for _, id := range tc.ids {
+				next := ""
+				external := false
+				input.Checks = append(input.Checks, check{ID: id, Status: "met", Comparison: "initial", Refs: []string{"answer"}, Finding: id, Next: &next, External: &external})
+			}
+			raw, _ := json.Marshal(input)
+			var v verification
+			status, err := v.validate(string(raw), criteria, nil)
+			if err != nil || v.received != len(tc.ids) || v.ignored != tc.ignored || len(v.Checks) != 5 {
+				t.Fatal(v, err)
+			}
+			for i, c := range v.Checks {
+				if c.ID != criteria[i].ID {
+					t.Fatal(c)
+				}
+				if i == 2 && tc.reason != "" {
+					if status != "inconclusive" || !c.unassessed || c.Status != "unverifiable" || len(c.Refs) != 0 || len(v.warnings) != 1 || v.warnings[0].reason != tc.reason || v.warnings[0].check != 3 {
+						t.Fatal(v)
+					}
+				} else if c.Status != "met" || c.Finding != c.ID {
+					t.Fatal(c)
+				}
+			}
+			out, _ := json.Marshal(v)
+			if strings.Contains(string(out), "private-extra") || (tc.reason == "" && status != "verified") {
+				t.Fatal(status, string(out))
+			}
+			for i := range v.Checks {
+				v.Checks[i].Comparison = "better"
+			}
+			if improved(v, v) != (tc.reason == "") {
+				t.Fatal("unsafe comparison")
+			}
+		})
 	}
 }

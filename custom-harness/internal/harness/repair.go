@@ -31,7 +31,7 @@ func improved(old, next verification) bool {
 	better := len(next.Gaps) < len(old.Gaps)
 	for i, c := range next.Checks {
 		prev := old.Checks[i]
-		if prev.ID != c.ID {
+		if c.unassessed || prev.ID != c.ID {
 			return false
 		}
 		if c.Comparison != "better" && c.Comparison != "same" {
