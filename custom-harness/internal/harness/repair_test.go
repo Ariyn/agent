@@ -155,7 +155,7 @@ func TestRepairUsesOnlyCitationReader(t *testing.T) {
 		}
 	}
 	e.Review(ctx, "fixture", "read", ExecutionPlan{AcceptanceCriteria: []AcceptanceCriterion{{ID: "AC1"}}}, &r, respond, func(Event) {}, true, true)
-	if n != 4 || r.Response.Text() != "draft" || len(e.records) != 2 || e.records[1].Success {
+	if n != 4 || r.Response.Text() != "draft" || len(e.records) != 2 || e.records[1].Success || e.records[1].Parent != "W1" || e.records[1].Phase != "repair" || e.records[1].CallID != "fetch" {
 		t.Fatal(n, e.records)
 	}
 }

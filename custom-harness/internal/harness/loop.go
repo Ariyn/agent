@@ -258,6 +258,7 @@ func runLoop(ctx context.Context, state *executionState, maxSteps int, respond R
 				}
 			}
 			steps.end(toolCtx, toolStep, output, toolErr)
+			id := evidenceFrom(ctx).recordTool(toolStep, call.Arguments, output, toolErr)
 			event.Type, event.Status = "tool.finished", "completed"
 			if toolErr != nil {
 				event.Status = "failed"
@@ -278,10 +279,13 @@ func runLoop(ctx context.Context, state *executionState, maxSteps int, respond R
 			toolPhase.End(telemetry.At(toolErr, "tool", "other"), telemetry.Fields{"output": telemetry.Payload(output)})
 			record(event)
 			result.ToolCalls = append(result.ToolCalls, ToolCall{Server: function.Server, Name: call.Name, Status: event.Status, MCP: function.MCP})
+			if id != "" {
+				output = "[" + id + "]\n" + output
+			}
 			request.Input = append(request.Input, responses.FunctionCallOutput{
 				Type:   "function_call_output",
 				CallID: call.CallID,
-				Output: evidenceFrom(ctx).tool(toolStep, output, toolErr),
+				Output: output,
 			})
 			state.pending = state.pending[1:]
 			if len(state.pending) > 0 {
@@ -418,7 +422,7 @@ func runLoop(ctx context.Context, state *executionState, maxSteps int, respond R
 				record(Event{Round: round, Type: "model.text.delta", Delta: event.Delta})
 			case event.Type == "response.output_item.done" && event.Item != nil:
 				if event.Item.ID != "" {
-					evidenceFrom(ctx).web(*event.Item)
+					evidenceFrom(ctx).web(modelStep, *event.Item)
 					countSearch(*event.Item)
 				}
 				if ledger != nil && event.Item.Type == "web_search_call" && event.Item.Action != nil {
@@ -448,7 +452,7 @@ func runLoop(ctx context.Context, state *executionState, maxSteps int, respond R
 		}
 		var citations []string
 		for _, item := range response.Output {
-			evidenceFrom(ctx).web(item)
+			evidenceFrom(ctx).web(modelStep, item)
 			countSearch(item)
 			recordSearch(item)
 			for _, content := range item.Content {

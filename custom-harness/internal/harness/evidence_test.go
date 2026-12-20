@@ -34,7 +34,7 @@ func TestEvidenceLoop(t *testing.T) {
 	}
 	result, err := Run(ctx, responses.Request{}, respond, []Function{tool}, func(Event) {})
 	rows := e.snapshot("42")
-	if err != nil || calls != 2 || result.Response.Text() != "42" || len(rows) != 3 || rows[0].ID != "S2" || strings.Contains(rows[0].Body, "sensitive") || rows[1].ID != "W1" || rows[2].Kind != "citation" {
+	if err != nil || calls != 2 || result.Response.Text() != "42" || len(rows) != 3 || rows[0].ID != "S2" || rows[0].Step != 2 || rows[0].CallID != "x" || rows[0].Phase != "executor" || rows[1].Step != 3 || rows[2].Step != 3 || strings.Contains(rows[0].Body, "sensitive") || rows[1].ID != "W1" || rows[2].Kind != "citation" {
 		t.Fatalf("%v %+v", err, rows)
 	}
 }
@@ -42,13 +42,13 @@ func TestEvidenceLoop(t *testing.T) {
 func TestEvidenceLimits(t *testing.T) {
 	_, e := CollectEvidence(t.Context())
 	for i := 1; i <= 12; i++ {
-		e.tool(Step{Seq: i}, strings.Repeat("가", 2000), nil)
+		e.recordTool(Step{Seq: i}, "{}", strings.Repeat("가", 6000), nil)
 	}
 	total := 0
 	rows := e.snapshot("[S12]")
 	for _, o := range rows {
 		total += len(o.Body)
-		if !utf8.ValidString(o.Body) || len(o.Body) > 4096 || !o.Truncated {
+		if !utf8.ValidString(o.Body) || len(o.Body) > 16384 || !o.Truncated {
 			t.Fatal(o.ID)
 		}
 	}
@@ -174,5 +174,26 @@ func TestReferenceDowngradeIsLocal(t *testing.T) {
 				t.Fatal("lost prior success")
 			}
 		})
+	}
+}
+
+func TestSnapshotsRebuildFromExecutionLog(t *testing.T) {
+	_, e := CollectEvidence(t.Context(), "private-value")
+	for i := 0; i < 3; i++ {
+		e.add(observation{Kind: "search", Body: strings.Repeat("q", 16000)})
+	}
+	content := strings.Repeat("x", 6000)
+	e.recordTool(Step{Seq: 4, Tool: "read_file", Server: "workspace", Round: 2, CallID: "call4"}, `{"path":"private-value/a","token":"hidden"}`, content, nil)
+	e.recordTool(Step{Seq: 6, Tool: "other"}, `{"path":"hidden"}`, "ok", nil)
+	first := e.snapshot("42")
+	if first[3].Truncated || first[3].Body != content || first[3].Input != "[REDACTED]/a" || first[3].Round != 2 || first[4].Input != "" || !first[2].Truncated {
+		t.Fatal("uncited results or provenance lost")
+	}
+	first[3].Body = "changed"
+	e.attempts = append(e.attempts, attempt{})
+	e.recordTool(Step{Seq: 2, Tool: "other"}, "{}", "new result", nil)
+	second := e.snapshot("[S4]")
+	if second[3].Body != content || second[3].At != first[3].At || len(first) != 5 || second[5].ID != "R2" || second[5].Body != "new result" || len(e.records[2].Body) != 16000 {
+		t.Fatal("snapshot changed the execution history")
 	}
 }
