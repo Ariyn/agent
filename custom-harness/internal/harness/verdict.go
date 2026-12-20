@@ -18,7 +18,7 @@ const verificationFormat = `{
 "requires_observation":{"type":"boolean"}}}}}}}`
 
 type check struct {
-	Target     *string  `json:"target"`
+	Target     string   `json:"target"`
 	Comparison string   `json:"comparison"`
 	ID         string   `json:"criterion_id"`
 	Status     string   `json:"status"`
@@ -52,7 +52,7 @@ func (v *verification) validate(text string, criteria []AcceptanceCriterion, rec
 		default:
 			return "", errVerification
 		}
-		if c.Target == nil || c.ID != criteria[i].ID || strings.TrimSpace(c.Finding) == "" || c.Next == nil || c.External == nil || !validItems(c.Refs) || (c.Status != "unverifiable" && len(c.Refs) == 0) || (c.Status != "met" && strings.TrimSpace(*c.Next) == "") {
+		if c.ID != criteria[i].ID || strings.TrimSpace(c.Finding) == "" || c.Next == nil || c.External == nil || !validItems(c.Refs) || (c.Status != "unverifiable" && len(c.Refs) == 0) || (c.Status != "met" && strings.TrimSpace(*c.Next) == "") {
 			return "", errVerification
 		}
 		observed := false

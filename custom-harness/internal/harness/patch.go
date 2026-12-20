@@ -39,14 +39,15 @@ func applyPatches(answer, text string, report verification, records []observatio
 	if len(text) > 64<<10 || !json.Valid([]byte(text)) || dec.Decode(&batch) != nil || batch.Patches == nil || len(batch.Patches) > 16 {
 		return "", errPatch
 	}
-	targets := map[string]string{}
+	// A criterion can affect multiple passages. Target is a hint for the model only.
+	eligible := map[string]bool{}
 	for _, c := range report.Checks {
-		if c.Status != "met" {
-			targets[c.ID] = *c.Target
+		if c.Status == "unmet" || c.Status == "unverifiable" {
+			eligible[c.ID] = true
 		}
 	}
 	if len(report.Gaps) > 0 {
-		targets["request_gap"] = ""
+		eligible["request_gap"] = true
 	}
 	refs := map[string]bool{"request": true, "answer": true}
 	for _, o := range records {
@@ -58,8 +59,7 @@ func applyPatches(answer, text string, report verification, records []observatio
 	}
 	edits := make([]edit, 0, len(batch.Patches))
 	for _, p := range batch.Patches {
-		target, ok := targets[p.ID]
-		if !ok || strings.TrimSpace(p.Original) == "" || strings.TrimSpace(p.Replacement) == "" || len(p.Refs) == 0 || len(p.Original) > 2048 || len(p.Replacement) > 4096 {
+		if !eligible[p.ID] || strings.TrimSpace(p.Original) == "" || strings.TrimSpace(p.Replacement) == "" || len(p.Refs) == 0 || len(p.Original) > 2048 || len(p.Replacement) > 4096 {
 			return "", errPatch
 		}
 		for _, id := range p.Refs {
@@ -69,9 +69,6 @@ func applyPatches(answer, text string, report verification, records []observatio
 		}
 		start := strings.Index(answer, p.Original)
 		if start < 0 || strings.Contains(answer[start+1:], p.Original) {
-			return "", errPatch
-		}
-		if target != "" && !strings.Contains(p.Original, target) {
 			return "", errPatch
 		}
 		if p.Original == answer && len(answer) > 256 && p.Operation == "replace" {

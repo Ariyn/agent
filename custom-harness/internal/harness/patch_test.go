@@ -13,8 +13,7 @@ func TestPatchValidation(t *testing.T) {
 	if !json.Valid([]byte(patchFormat)) {
 		t.Fatal("invalid schema")
 	}
-	empty := ""
-	checkList := verification{Checks: []check{{ID: "A", Status: "unmet", Target: &empty}, {ID: "B", Status: "met"}}}
+	checkList := verification{Checks: []check{{ID: "A", Status: "unmet"}, {ID: "B", Status: "met"}}}
 	patch := answerPatch{ID: "A", Operation: "replace", Original: "값", Replacement: "새 값", Refs: []string{"answer"}}
 	for _, tc := range []struct {
 		name, answer string
@@ -55,8 +54,8 @@ func TestPatchValidation(t *testing.T) {
 
 func TestRepairStockPreservesPriceTable(t *testing.T) {
 	const costs = "\n| 도료 | 가격 |\n| 은색 | 5,580원 |\n도료 합계 84,420원 · 총액 381,070원"
-	const draft = "박스 구매 가능\n도료 목록" + costs
-	const revised = "박스 재고 확인 중\n도료 목록 (각 1병 기준)" + costs
+	const draft = "박스 구매 가능\n도료 목록" + costs + "\n요약: 바로 주문 가능"
+	const revised = "박스 재고 확인 중\n도료 목록 (각 1병 기준)" + costs + "\n요약: 주문 가능 여부 미확인"
 	ctx, e := CollectEvidence(t.Context())
 	message := func(s string) responses.Response {
 		return responses.Response{Status: "completed", Output: []responses.OutputItem{{Type: "message", Content: []responses.OutputContent{{Type: "output_text", Text: s}}}}}
@@ -67,10 +66,10 @@ func TestRepairStockPreservesPriceTable(t *testing.T) {
 		n++
 		switch n {
 		case 1:
-			return message(`{"checks":[{"criterion_id":"AC1","status":"unverifiable","comparison":"initial","target":"구매 가능","refs":["answer"],"finding":"재고 확인 필요","next_action":"조회","requires_observation":true},{"criterion_id":"AC2","status":"unmet","comparison":"initial","target":"도료 목록","refs":["answer"],"finding":"수량 누락","next_action":"수량 표시","requires_observation":false}],"request_gaps":[]}`), nil
+			return message(`{"checks":[{"criterion_id":"AC1","status":"unverifiable","comparison":"initial","target":"박스 구매 가능","refs":["answer"],"finding":"재고 확인 필요","next_action":"조회","requires_observation":true},{"criterion_id":"AC2","status":"unmet","comparison":"initial","target":"도료 목록","refs":["answer"],"finding":"수량 누락","next_action":"수량 표시","requires_observation":false}],"request_gaps":[]}`), nil
 		case 2:
 			e.add(observation{ID: "R2", Kind: "tool", Source: "web_fetch", Body: "재고 확인 중", Success: true})
-			return message(`{"patches":[{"criterion_id":"AC2","operation":"insert_after","original":"도료 목록","replacement":" (각 1병 기준)","evidence_refs":["answer"]},{"criterion_id":"AC1","operation":"replace","original":"구매 가능","replacement":"재고 확인 중","evidence_refs":["R2"]}]}`), nil
+			return message(`{"patches":[{"criterion_id":"AC1","operation":"replace","original":"바로 주문 가능","replacement":"주문 가능 여부 미확인","evidence_refs":["R2"]},{"criterion_id":"AC2","operation":"insert_after","original":"도료 목록","replacement":" (각 1병 기준)","evidence_refs":["answer"]},{"criterion_id":"AC1","operation":"replace","original":"구매 가능","replacement":"재고 확인 중","evidence_refs":["R2"]}]}`), nil
 		case 3:
 			var pair struct {
 				Original string `json:"original_answer"`
@@ -88,5 +87,27 @@ func TestRepairStockPreservesPriceTable(t *testing.T) {
 	e.Review(ctx, "fixture", "가격과 재고", ExecutionPlan{AcceptanceCriteria: []AcceptanceCriterion{{ID: "AC1"}, {ID: "AC2"}}}, &result, respond, func(Event) {}, true, false)
 	if n != 3 || result.Response.Text() != revised || strings.Contains(result.Response.Text(), "patches") {
 		t.Fatal(n, result.Response.Text())
+	}
+}
+
+func TestRelatedEditsFailTogether(t *testing.T) {
+	report := verification{Checks: []check{{ID: "AC1", Status: "unmet", Target: "견적"}}}
+	first := answerPatch{ID: "AC1", Operation: "replace", Original: "단가 10", Replacement: "단가 15", Refs: []string{"answer"}}
+	total := answerPatch{ID: "AC1", Operation: "replace", Original: "총액 20", Replacement: "총액 30", Refs: []string{"answer"}}
+	for _, tc := range []struct {
+		name          string
+		original, ref string
+	}{
+		{"duplicate", first.Original, "answer"}, {"overlap", "10", "answer"}, {"missing", "총액 40", "answer"}, {"unknown evidence", total.Original, "R99"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			second := total
+			second.Original = tc.original
+			second.Refs = []string{tc.ref}
+			data, _ := json.Marshal(map[string]any{"patches": []answerPatch{first, second}})
+			if got, err := applyPatches("견적: 단가 10, 총액 20", string(data), report, nil); err == nil || got != "" {
+				t.Fatalf("partial update %q, err %v", got, err)
+			}
+		})
 	}
 }
