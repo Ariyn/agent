@@ -102,23 +102,25 @@ type Usage struct {
 	} `json:"output_tokens_details"`
 }
 
+type OutputContent struct {
+	Type        string `json:"type"`
+	Text        string `json:"text"`
+	Refusal     string `json:"refusal"`
+	Annotations []struct {
+		URL string `json:"url"`
+	} `json:"annotations"`
+}
+
 type OutputItem struct {
-	ID        string `json:"id"`
-	Type      string `json:"type"`
-	Phase     string `json:"phase"`
-	Status    string `json:"status"`
-	CallID    string `json:"call_id"`
-	Name      string `json:"name"`
-	Arguments string `json:"arguments"`
-	Content   []struct {
-		Type        string `json:"type"`
-		Text        string `json:"text"`
-		Refusal     string `json:"refusal"`
-		Annotations []struct {
-			URL string `json:"url"`
-		} `json:"annotations"`
-	} `json:"content"`
-	Action *struct {
+	ID        string          `json:"id"`
+	Type      string          `json:"type"`
+	Phase     string          `json:"phase"`
+	Status    string          `json:"status"`
+	CallID    string          `json:"call_id"`
+	Name      string          `json:"name"`
+	Arguments string          `json:"arguments"`
+	Content   []OutputContent `json:"content"`
+	Action    *struct {
 		Type    string   `json:"type"`
 		Query   string   `json:"query"`
 		Queries []string `json:"queries"`

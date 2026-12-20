@@ -1,0 +1,162 @@
+package harness
+
+import (
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+)
+
+const patchFormat = `{
+ "type":"json_schema","name":"answer_patches","strict":true,
+ "schema":{"type":"object","additionalProperties":false,"required":["patches"],
+ "properties":{"patches":{"type":"array","items":{
+ "type":"object","additionalProperties":false,
+ "required":["criterion_id","operation","original","replacement","evidence_refs"],
+ "properties":{
+ "criterion_id":{"type":"string"},"operation":{"type":"string","enum":["replace","insert_after"]},
+ "original":{"type":"string"},"replacement":{"type":"string"},
+ "evidence_refs":{"type":"array","items":{"type":"string"}}
+ }}}}}}`
+
+type answerPatch struct {
+	ID          string   `json:"criterion_id"`
+	Operation   string   `json:"operation"`
+	Original    string   `json:"original"`
+	Replacement string   `json:"replacement"`
+	Refs        []string `json:"evidence_refs"`
+}
+
+var errPatch = errors.New("invalid answer patch")
+
+// Resolve every anchor against the same immutable draft before writing anything.
+func applyPatches(answer, text string, report verification, records []observation) (string, error) {
+	var batch struct {
+		Patches []answerPatch `json:"patches"`
+	}
+	dec := json.NewDecoder(strings.NewReader(text))
+	dec.DisallowUnknownFields()
+	if len(text) > 64<<10 || !json.Valid([]byte(text)) || dec.Decode(&batch) != nil || batch.Patches == nil || len(batch.Patches) > 16 {
+		return "", errPatch
+	}
+	targets := map[string]string{}
+	for _, c := range report.Checks {
+		if c.Status != "met" {
+			targets[c.ID] = *c.Target
+		}
+	}
+	if len(report.Gaps) > 0 {
+		targets["request_gap"] = ""
+	}
+	refs := map[string]bool{"request": true, "answer": true}
+	for _, o := range records {
+		refs[o.ID] = true
+	}
+	type edit struct {
+		start, end int
+		value      string
+	}
+	edits := make([]edit, 0, len(batch.Patches))
+	for _, p := range batch.Patches {
+		target, ok := targets[p.ID]
+		if !ok || strings.TrimSpace(p.Original) == "" || strings.TrimSpace(p.Replacement) == "" || len(p.Refs) == 0 || len(p.Original) > 2048 || len(p.Replacement) > 4096 {
+			return "", errPatch
+		}
+		for _, id := range p.Refs {
+			if !refs[id] {
+				return "", errPatch
+			}
+		}
+		start := strings.Index(answer, p.Original)
+		if start < 0 || strings.Contains(answer[start+1:], p.Original) {
+			return "", errPatch
+		}
+		if target != "" && !strings.Contains(p.Original, target) {
+			return "", errPatch
+		}
+		if p.Original == answer && len(answer) > 256 && p.Operation == "replace" {
+			return "", errPatch
+		}
+		value := p.Replacement
+		switch p.Operation {
+		case "replace":
+		case "insert_after":
+			value = p.Original + value
+		default:
+			return "", errPatch
+		}
+		edits = append(edits, edit{start, start + len(p.Original), value})
+	}
+	slices.SortFunc(edits, func(a, b edit) int { return a.start - b.start })
+	var out strings.Builder
+	pos := 0
+	for _, edit := range edits {
+		if edit.start < pos {
+			return "", errPatch
+		}
+		out.WriteString(answer[pos:edit.start])
+		out.WriteString(edit.value)
+		pos = edit.end
+	}
+	out.WriteString(answer[pos:])
+	revised := out.String()
+	if strings.TrimSpace(revised) != revised || !sameJSONShape(answer, revised) {
+		return "", errPatch
+	}
+	return revised, nil
+}
+
+// Preserve JSON containers, existing keys and scalar types. The verifier
+// still checks user-specific format requirements and semantic constraints.
+func sameJSONShape(before, after string) bool {
+	var a, b any
+	decode := func(s string, v *any) bool {
+		d := json.NewDecoder(strings.NewReader(s))
+		d.UseNumber()
+		return json.Valid([]byte(s)) && d.Decode(v) == nil
+	}
+	if !decode(before, &a) {
+		return true
+	}
+	if !decode(after, &b) {
+		return false
+	}
+	return compatibleJSON(a, b)
+}
+
+func compatibleJSON(a, b any) bool {
+	switch x := a.(type) {
+	case map[string]any:
+		y, ok := b.(map[string]any)
+		if !ok {
+			return false
+		}
+		for key, v := range x {
+			if w, ok := y[key]; !ok || !compatibleJSON(v, w) {
+				return false
+			}
+		}
+	case []any:
+		y, ok := b.([]any)
+		if !ok || len(y) < len(x) {
+			return false
+		}
+		for i, v := range x {
+			if !compatibleJSON(v, y[i]) {
+				return false
+			}
+		}
+	case json.Number:
+		_, ok := b.(json.Number)
+		return ok
+	case string:
+		_, ok := b.(string)
+		return ok
+	case bool:
+		_, ok := b.(bool)
+		return ok
+	default:
+		return b == nil
+	}
+	return true
+}

@@ -14,7 +14,7 @@ import (
 	"custom-harness/internal/responses"
 )
 
-const fixtureVerdict = `{"checks":[{"criterion_id":"AC1","status":"met","refs":["request","answer"],"finding":"6 times 7 is 42","next_action":"","requires_observation":false}],"request_gaps":[]}`
+const fixtureVerdict = `{"checks":[{"criterion_id":"AC1","target":"","comparison":"initial","status":"met","refs":["request","answer"],"finding":"6 times 7 is 42","next_action":"","requires_observation":false}],"request_gaps":[]}`
 
 func TestObserveHTTP(t *testing.T) {
 	for _, tc := range []struct {
@@ -122,4 +122,43 @@ func TestHTTPJobTimeout(t *testing.T) {
 	if c.jobTimeout() != 150*time.Second {
 		t.Fatal("repair deadline")
 	}
+}
+
+func TestHTTPRepairReturnsOnlyPatchedAnswer(t *testing.T) {
+	capture, observer := startOTLP(t, "100", "fixture-secret")
+	c := runConfig{model: "fixture", apiKey: "test", requirePlan: true, observeVerification: true, repair: true, webSearchMode: "disabled"}
+	initial := strings.NewReplacer(`"met"`, `"unmet"`, `"target":""`, `"target":"41"`, `"next_action":""`, `"next_action":"calculate"`).Replace(fixtureVerdict)
+	replies := []string{fixturePlan, "41", initial, `{"patches":[{"criterion_id":"AC1","operation":"replace","original":"41","replacement":"42","evidence_refs":["request"]}]}`, strings.Replace(fixtureVerdict, "initial", "better", 1)}
+	n := 0
+	c.client = &http.Client{Transport: modelTransport(func(r *http.Request) (*http.Response, error) {
+		defer r.Body.Close()
+		if n >= len(replies) {
+			t.Fatal("extra model request")
+		}
+		var req responses.Request
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Fatal(err)
+		}
+		if n == 3 && (req.Text == nil || !strings.Contains(string(req.Text.Format), "answer_patches")) {
+			t.Fatal("missing patch schema")
+		}
+		body, _ := json.Marshal(map[string]any{"status": "completed", "output": modelAnswer(replies[n]), "usage": map[string]int{"input_tokens": 11, "output_tokens": 2}})
+		n++
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
+	})}
+	h := observedFixture(t, observer, c, 150*time.Second, func(harness.Event) {})
+	w := runFixture(h, "6*7", "")
+	if err := observer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var result httpapi.Result
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || result.Response != "42" || strings.Contains(w.Body.String(), "patches") || n != 5 || result.Usage == nil || result.Usage.InputTokens != 55 || capture.sum("harness.model.tokens") != 65 {
+		t.Fatal(n, w.Body.String())
+	}
+	for _, l := range capture.logs {
+		if field(l.Attributes, "selection") == "revised" {
+			return
+		}
+	}
+	t.Fatal("repair selection missing")
 }

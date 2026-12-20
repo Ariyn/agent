@@ -72,22 +72,33 @@ func TestReviewRepair(t *testing.T) {
 					t.Fatal("context leak")
 				}
 				if calls == 2 {
-					if r.Text != nil || !strings.Contains(r.Instructions, "corrected") {
+					if r.Text == nil || string(r.Text.Format) != patchFormat {
 						t.Fatal("not repair")
 					}
 					if tc.mode == "unchanged" {
-						return message("41"), nil
+						return message(`{"patches":[]}`), nil
 					}
-					return message("42"), nil
+					return message(`{"patches":[{"criterion_id":"AC1","operation":"replace","original":"41","replacement":"42","evidence_refs":["request"]}]}`), nil
 				}
 				if calls == 3 && tc.mode == "error" {
 					return message("{}"), nil
+				}
+				comparison := "initial"
+				if calls == 3 {
+					comparison = "same"
+					if tc.mode == "better" {
+						comparison = "better"
+					}
+					data, _ := json.Marshal(r.Input)
+					if !strings.Contains(string(data), "original_answer") || !strings.Contains(string(data), "41") || !strings.Contains(string(data), "42") {
+						t.Fatal(string(data))
+					}
 				}
 				status := "unmet"
 				if tc.mode == "verified" || calls == 3 && tc.mode == "better" {
 					status = "met"
 				}
-				return message(`{"checks":[{"criterion_id":"AC1","status":"` + status + `","refs":["answer"],"finding":"math","next_action":"calculate","requires_observation":false}],"request_gaps":[]}`), nil
+				return message(`{"checks":[{"criterion_id":"AC1","target":"41","comparison":"` + comparison + `","status":"` + status + `","refs":["answer"],"finding":"math","next_action":"calculate","requires_observation":false}],"request_gaps":[]}`), nil
 			}
 			e.Review(ctx, "fixture", "6*7", plan, &result, respond, func(Event) {}, true, false)
 			if calls != tc.calls || result.Response.Text() != tc.want || result.Usage.InputTokens != 5*calls {
@@ -98,7 +109,7 @@ func TestReviewRepair(t *testing.T) {
 }
 func TestRejectRegression(t *testing.T) {
 	a := verification{Checks: []check{{ID: "a", Status: "met"}, {ID: "b", Status: "unmet"}}}
-	b := verification{Checks: []check{{ID: "a", Status: "unverifiable"}, {ID: "b", Status: "met"}}}
+	b := verification{Checks: []check{{ID: "a", Status: "unverifiable", Comparison: "same"}, {ID: "b", Status: "met", Comparison: "better", Refs: []string{"answer"}}}}
 	if improved(a, b) {
 		t.Fatal("regression")
 	}
@@ -134,9 +145,13 @@ func TestRepairUsesOnlyCitationReader(t *testing.T) {
 			if len(req.Tools) != 0 || !strings.HasPrefix(req.Input[len(req.Input)-1].(responses.FunctionCallOutput).Output, "[R2]") {
 				t.Fatal("expected isolated final round")
 			}
-			return message("revision"), nil
+			return message(`{"patches":[{"criterion_id":"AC1","operation":"replace","original":"draft","replacement":"revision","evidence_refs":["answer"]}]}`), nil
 		default:
-			return message(`{"checks":[{"criterion_id":"AC1","status":"unverifiable","refs":[],"finding":"no source","next_action":"read","requires_observation":true}],"request_gaps":[]}`), nil
+			comparison := "initial"
+			if n == 4 {
+				comparison = "same"
+			}
+			return message(`{"checks":[{"criterion_id":"AC1","target":"draft","comparison":"` + comparison + `","status":"unverifiable","refs":[],"finding":"no source","next_action":"read","requires_observation":true}],"request_gaps":[]}`), nil
 		}
 	}
 	e.Review(ctx, "fixture", "read", ExecutionPlan{AcceptanceCriteria: []AcceptanceCriterion{{ID: "AC1"}}}, &r, respond, func(Event) {}, true, true)

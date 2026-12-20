@@ -41,6 +41,8 @@ HTTP 잡 시작
   "checks": [
     {
       "criterion_id": "AC1",
+      "target": "총 19개",
+      "comparison": "initial",
       "status": "unmet",
       "requires_observation": true,
       "refs": ["answer", "S4"],
@@ -49,6 +51,8 @@ HTTP 잡 시작
     },
     {
       "criterion_id": "AC2",
+      "target": "구매 가능",
+      "comparison": "initial",
       "status": "unverifiable",
       "requires_observation": true,
       "refs": ["answer", "W1"],
@@ -123,4 +127,28 @@ HTTP 서버에서 `HARNESS_PLANNER_MODE=required`, `HARNESS_VERIFIER_MODE=repair
 
 최초 검증이 미충족이거나 추가 조회 가능한 판단 보류일 때만 새 컨텍스트를 연다. 원본 요청, 계획, 기존 답변, 판정과 근거를 전달한다. 기존 도구와 MCP 갱신 권한은 넘기지 않는다. 실시간 검색이 허용될 때만 기존 인용 ID로 공개 HTTPS 페이지를 최대 5회 읽는다. 모델 호출은 보완에 최대 두 번, 재검증에 한 번 허용한다. 보완은 최대 45초이며 재검증 25초와 응답 2초를 남기고 8초 미만이면 시작하지 않는다.
 
-`verification.completed`의 `attempt` 0과 1을 비교한다. 기존 상태가 유지되거나 충족으로 바뀌고 새 요구 누락이 없으며 충족 수가 늘거나 누락이 줄어야 새 답변을 선택한다. 실패, 동점, 시간 부족이면 원본을 유지한다. `repair.finished`의 `selection`과 `selected_attempt`가 선택 결과다. 채택된 답변도 일부 미충족일 수 있다.
+### 부분 수정과 답변 선택
+
+첫 검증에서 각 기준의 `comparison`은 `initial`이다. `target`에는 고칠 원문이나 삽입 기준이 되는 짧은 문구를 적고, 특정하기 어렵거나 이미 충족했으면 빈 문자열을 쓴다.
+
+보완 모델은 아래와 같은 수정 목록을 반환한다. 사용자는 최종 선택된 답변만 받는다.
+
+```json
+{
+  "patches": [
+    {
+      "criterion_id": "AC2",
+      "operation": "replace",
+      "original": "구매 가능",
+      "replacement": "재고 확인 중이며 실재고는 미확인",
+      "evidence_refs": ["R2"]
+    }
+  ]
+}
+```
+
+- `replace`는 해당 구절을 교체하고 `insert_after`는 구절 뒤에 내용을 추가한다. 미충족·판단 보류 기준만 수정할 수 있다. 계획에서 빠진 명시적 요구가 있으면 `request_gap`도 허용한다.
+- 한 번에 최대 16건이다. 원문은 2,048바이트, 수정 문구는 4,096바이트까지 허용한다. 원문은 수정 전 답변에서 정확히 한 번만 나타나야 한다. 대상 문구가 지정됐다면 원문에 포함해야 한다. 위치가 겹치거나 근거 ID가 유효하지 않으면 전체 수정안을 폐기한다.
+- 유효한 JSON 답변은 파싱 가능해야 하며 기존 키, 배열 위치와 값의 자료형을 보존한다. 숫자 답변에 설명문을 추가할 수 없다. 사용자 지정 세부 형식과 의미는 재검증에서 확인한다.
+- 재검증 한 번에 원본과 수정본 전체를 같은 근거로 비교한다. `status`는 수정본의 판정이고 `comparison`은 기준별 변화다. `worse`가 있거나 기존 충족 기준을 잃거나 새로운 요구 누락이 생기면 원본을 유지한다. 그 외에는 근거가 있는 `better`가 있거나 누락된 요구가 줄었을 때만 수정본을 채택한다. 외부 사실의 개선에는 성공하고 잘리지 않은 도구 관찰 참조가 필요하다.
+- 빈 목록, 오류, 동점, 시간 부족이면 원본을 유지한다. `verification.completed`의 `attempt`는 최초 0, 재검증 1이다. `repair.finished`의 `selection`과 `selected_attempt`에서 선택 결과를 확인한다. 일부 미충족이 남을 수 있다.
