@@ -2,7 +2,6 @@ package harness
 
 import (
 	"encoding/json"
-	"errors"
 	"strings"
 )
 
@@ -32,13 +31,30 @@ type verification struct {
 	Gaps   []string `json:"request_gaps"`
 }
 
-var errVerification = errors.New("invalid verification result")
+// Only fixed codes and one-based positions cross the telemetry boundary.
+// Never include model text, arbitrary IDs or decoder errors here.
+type verificationFailure struct {
+	reason string
+	check  int
+	ref    int
+}
+
+func (f *verificationFailure) Error() string { return "verification: " + f.reason }
 
 func (v *verification) validate(text string, criteria []AcceptanceCriterion, records []observation) (string, error) {
 	dec := json.NewDecoder(strings.NewReader(text))
 	dec.DisallowUnknownFields()
-	if !json.Valid([]byte(text)) || dec.Decode(v) != nil || !validItems(v.Gaps) || len(v.Checks) != len(criteria) {
-		return "", errVerification
+	if !json.Valid([]byte(text)) {
+		return "", &verificationFailure{reason: "invalid_json"}
+	}
+	if dec.Decode(v) != nil {
+		return "", &verificationFailure{reason: "invalid_schema"}
+	}
+	if !validItems(v.Gaps) {
+		return "", &verificationFailure{reason: "invalid_request_gaps"}
+	}
+	if len(v.Checks) != len(criteria) {
+		return "", &verificationFailure{reason: "check_count_mismatch"}
 	}
 	refs := map[string]observation{"answer": {}, "request": {}}
 	for _, o := range records {
@@ -47,19 +63,35 @@ func (v *verification) validate(text string, criteria []AcceptanceCriterion, rec
 	revision, unknown := len(v.Gaps) > 0, false
 	for i := range v.Checks {
 		c := &v.Checks[i]
+		fail := func(reason string) (string, error) { return "", &verificationFailure{reason: reason, check: i + 1} }
 		switch c.Comparison {
 		case "initial", "better", "same", "worse":
 		default:
-			return "", errVerification
+			return fail("invalid_comparison")
 		}
-		if c.ID != criteria[i].ID || strings.TrimSpace(c.Finding) == "" || c.Next == nil || c.External == nil || !validItems(c.Refs) || (c.Status != "unverifiable" && len(c.Refs) == 0) || (c.Status != "met" && strings.TrimSpace(*c.Next) == "") {
-			return "", errVerification
+		switch {
+		case c.ID != criteria[i].ID:
+			return fail("criterion_id_mismatch")
+		case strings.TrimSpace(c.Finding) == "":
+			return fail("missing_finding")
+		case c.Next == nil:
+			return fail("missing_next_action")
+		case c.External == nil:
+			return fail("missing_observation_flag")
+		case c.Refs == nil:
+			return fail("missing_refs")
+		case c.Status != "met" && c.Status != "unmet" && c.Status != "unverifiable":
+			return fail("invalid_status")
+		case c.Status != "unverifiable" && len(c.Refs) == 0:
+			return fail("empty_refs")
+		case c.Status != "met" && strings.TrimSpace(*c.Next) == "":
+			return fail("empty_next_action")
 		}
 		observed := false
-		for _, id := range c.Refs {
+		for j, id := range c.Refs {
 			o, ok := refs[id]
 			if !ok {
-				return "", errVerification
+				return "", &verificationFailure{reason: "unknown_ref", check: i + 1, ref: j + 1}
 			}
 			if o.Kind == "tool" && o.Success && !o.Truncated && strings.TrimSpace(o.Body) != "" {
 				observed = true
@@ -67,7 +99,7 @@ func (v *verification) validate(text string, criteria []AcceptanceCriterion, rec
 		}
 		// A comparative preference must not override missing external support.
 		if c.Comparison == "better" && *c.External && !observed {
-			return "", errVerification
+			return fail("unsupported_external_improvement")
 		}
 		switch c.Status {
 		case "met":
@@ -81,8 +113,6 @@ func (v *verification) validate(text string, criteria []AcceptanceCriterion, rec
 			revision = true
 		case "unverifiable":
 			unknown = true
-		default:
-			return "", errVerification
 		}
 	}
 	if revision {

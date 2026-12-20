@@ -99,3 +99,40 @@ func TestVerifyIsolation(t *testing.T) {
 		t.Fatal(calls)
 	}
 }
+
+func TestVerificationFailureReasons(t *testing.T) {
+	const base = `{"checks":[{"criterion_id":"AC1","target":"","comparison":"initial","status":"met","refs":["answer"],"finding":"ok","next_action":"","requires_observation":false}],"request_gaps":[]}`
+	for _, tc := range []struct{ from, to, reason string }{
+		{`"ok"`, `""`, "missing_finding"},
+		{"AC1", "AC2", "criterion_id_mismatch"},
+		{`["answer"]`, `[]`, "empty_refs"},
+		{`"met"`, `"unmet"`, "empty_next_action"},
+		{`"initial"`, `"unknown"`, "invalid_comparison"},
+		{`"met"`, `"unknown"`, "invalid_status"},
+		{`"answer"`, `"sensitive-value"`, "unknown_ref"},
+		{`"checks"`, `"bad-key"`, "invalid_schema"},
+		{`"checks"`, `checks`, "invalid_json"},
+		{`"checks":[`, `"checks":[`, "check_count_mismatch"},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			criteria := []AcceptanceCriterion{{ID: "AC1"}}
+			if tc.reason == "check_count_mismatch" {
+				criteria = append(criteria, AcceptanceCriterion{ID: "AC2"})
+			}
+			var v verification
+			_, err := v.validate(strings.Replace(base, tc.from, tc.to, 1), criteria, nil)
+			if f, ok := err.(*verificationFailure); !ok || f.reason != tc.reason || strings.Contains(f.Error(), "sensitive-value") {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestStructuredTextFailureReasons(t *testing.T) {
+	for _, tc := range []struct{ typ, reason string }{{"refusal", "refusal"}, {"output_text", "empty_output"}, {"other", "unexpected_content_type"}} {
+		resp := responses.Response{Output: []responses.OutputItem{{Type: "message", Content: []responses.OutputContent{{Type: tc.typ}}}}}
+		if _, reason := structuredText(resp); reason != tc.reason {
+			t.Fatal(reason)
+		}
+	}
+}

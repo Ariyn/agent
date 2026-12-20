@@ -153,3 +153,12 @@ HTTP 서버에서 `HARNESS_PLANNER_MODE=required`, `HARNESS_VERIFIER_MODE=repair
 - 유효한 JSON 답변은 파싱 가능해야 하며 기존 키, 배열 위치와 값의 자료형을 보존한다. 숫자 답변에 설명문을 추가할 수 없다. 사용자 지정 세부 형식과 의미는 재검증에서 확인한다.
 - 재검증 한 번에 원본과 수정본 전체를 같은 근거로 비교한다. `status`는 수정본의 판정이고 `comparison`은 기준별 변화다. `worse`가 있거나 기존 충족 기준을 잃거나 새로운 요구 누락이 생기면 원본을 유지한다. 그 외에는 근거가 있는 `better`가 있거나 누락된 요구가 줄었을 때만 수정본을 채택한다. 외부 사실의 개선에는 성공하고 잘리지 않은 도구 관찰 참조가 필요하다.
 - 빈 목록, 오류, 동점, 시간 부족이면 원본을 유지한다. `verification.completed`의 `attempt`는 최초 0, 재검증 1이다. `repair.finished`의 `selection`과 `selected_attempt`에서 선택 결과를 확인한다. 일부 미충족이 남을 수 있다.
+
+### 검증 실패 진단
+
+같은 잡의 `model.finished`와 `verification.failed`를 순서대로 확인한다. 모델 호출이 성공한 뒤에도 응답 형식이나 판정 검사가 실패할 수 있다. 이 경우 최초 검증에서는 보완을 시작하지 않고, 재검증에서는 수정안을 채택하지 않는다.
+
+- `verification.failed` 로그와 `harness.verify` 스팬의 `failure_stage`는 `model`(호출·마감·미완료), `response`(거절·메시지 구성), `validation`(JSON·판정 검사)으로 나뉜다. `reason`은 실행 이벤트에도 기록한다.
+- `check_count_mismatch`는 `expected_checks`와 `received_checks`를 비교한다. `criterion_id_mismatch`, `empty_next_action`, `comparison_phase_mismatch` 등은 `check_position`으로 최초 계획의 기준을 찾는다. `unknown_ref`는 `ref_position`으로 해당 기준의 참조 순서를 확인한다. 위치는 모두 1부터 시작한다.
+- `repair.finished`에서 `selection=invalid_patch`이면 `reason`과 해당하는 경우 `patch_position`을 확인한다. `anchor_not_found`는 원문 불일치, `ambiguous_anchor`는 중복 일치, `overlapping_edits`는 수정 구간 충돌이다. 위치는 정렬 전 모델이 제출한 순서다.
+- 실패 진단에는 고정된 사유 코드와 위치, 개수만 추가한다. 거부된 모델 응답 본문이나 검증되지 않은 참조 문자열을 그대로 기록하지 않는다.

@@ -2,7 +2,6 @@ package harness
 
 import (
 	"encoding/json"
-	"errors"
 	"slices"
 	"strings"
 )
@@ -27,7 +26,12 @@ type answerPatch struct {
 	Refs        []string `json:"evidence_refs"`
 }
 
-var errPatch = errors.New("invalid answer patch")
+type patchFailure struct {
+	reason   string
+	position int
+}
+
+func (f *patchFailure) Error() string { return "patch: " + f.reason }
 
 // Resolve every anchor against the same immutable draft before writing anything.
 func applyPatches(answer, text string, report verification, records []observation) (string, error) {
@@ -37,7 +41,7 @@ func applyPatches(answer, text string, report verification, records []observatio
 	dec := json.NewDecoder(strings.NewReader(text))
 	dec.DisallowUnknownFields()
 	if len(text) > 64<<10 || !json.Valid([]byte(text)) || dec.Decode(&batch) != nil || batch.Patches == nil || len(batch.Patches) > 16 {
-		return "", errPatch
+		return "", &patchFailure{reason: "invalid_batch"}
 	}
 	// A criterion can affect multiple passages. Target is a hint for the model only.
 	eligible := map[string]bool{}
@@ -55,24 +59,32 @@ func applyPatches(answer, text string, report verification, records []observatio
 	}
 	type edit struct {
 		start, end int
+		position   int
 		value      string
 	}
 	edits := make([]edit, 0, len(batch.Patches))
-	for _, p := range batch.Patches {
-		if !eligible[p.ID] || strings.TrimSpace(p.Original) == "" || strings.TrimSpace(p.Replacement) == "" || len(p.Refs) == 0 || len(p.Original) > 2048 || len(p.Replacement) > 4096 {
-			return "", errPatch
+	for i, p := range batch.Patches {
+		fail := func(reason string) (string, error) { return "", &patchFailure{reason: reason, position: i + 1} }
+		if !eligible[p.ID] {
+			return fail("ineligible_criterion")
+		}
+		if strings.TrimSpace(p.Original) == "" || strings.TrimSpace(p.Replacement) == "" || len(p.Refs) == 0 || len(p.Original) > 2048 || len(p.Replacement) > 4096 {
+			return fail("invalid_edit")
 		}
 		for _, id := range p.Refs {
 			if !refs[id] {
-				return "", errPatch
+				return fail("unknown_ref")
 			}
 		}
 		start := strings.Index(answer, p.Original)
-		if start < 0 || strings.Contains(answer[start+1:], p.Original) {
-			return "", errPatch
+		if start < 0 {
+			return fail("anchor_not_found")
+		}
+		if strings.Contains(answer[start+1:], p.Original) {
+			return fail("ambiguous_anchor")
 		}
 		if p.Original == answer && len(answer) > 256 && p.Operation == "replace" {
-			return "", errPatch
+			return fail("full_replacement")
 		}
 		value := p.Replacement
 		switch p.Operation {
@@ -80,16 +92,16 @@ func applyPatches(answer, text string, report verification, records []observatio
 		case "insert_after":
 			value = p.Original + value
 		default:
-			return "", errPatch
+			return fail("invalid_operation")
 		}
-		edits = append(edits, edit{start, start + len(p.Original), value})
+		edits = append(edits, edit{start: start, end: start + len(p.Original), position: i + 1, value: value})
 	}
 	slices.SortFunc(edits, func(a, b edit) int { return a.start - b.start })
 	var out strings.Builder
 	pos := 0
 	for _, edit := range edits {
 		if edit.start < pos {
-			return "", errPatch
+			return "", &patchFailure{reason: "overlapping_edits", position: edit.position}
 		}
 		out.WriteString(answer[pos:edit.start])
 		out.WriteString(edit.value)
@@ -98,7 +110,7 @@ func applyPatches(answer, text string, report verification, records []observatio
 	out.WriteString(answer[pos:])
 	revised := out.String()
 	if strings.TrimSpace(revised) != revised || !sameJSONShape(answer, revised) {
-		return "", errPatch
+		return "", &patchFailure{reason: "invalid_result_format"}
 	}
 	return revised, nil
 }

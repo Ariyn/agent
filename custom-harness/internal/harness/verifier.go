@@ -3,6 +3,7 @@ package harness
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"time"
 
@@ -38,12 +39,34 @@ func (e *Evidence) Verify(ctx context.Context, model, prompt string, plan Execut
 	records := e.snapshot(priority)
 	ctx, phase := telemetry.Begin(ctx, "harness.verify", "verify", "verify", telemetry.Fields{"model": model, "attempt": index, "evidence_count": len(records)})
 	fields := telemetry.Fields{}
+	reason := ""
+	stage := "model"
 	event, status := "verification.failed", "verification_error"
 	var err error
 	defer func() {
 		e.attempts[index].status = status
 		fields["verdict"] = status
-		emit(Event{Type: event, Status: status})
+		if err != nil {
+			var failure *verificationFailure
+			if errors.As(err, &failure) {
+				reason = failure.reason
+				if failure.check > 0 {
+					fields["check_position"] = failure.check
+				}
+				if failure.ref > 0 {
+					fields["ref_position"] = failure.ref
+				}
+			}
+			switch {
+			case errors.Is(err, context.DeadlineExceeded):
+				reason = "deadline_exceeded"
+			case errors.Is(err, context.Canceled):
+				reason = "cancelled"
+			}
+			fields["failure_stage"] = stage
+			err = telemetry.At(err, "verify", reason)
+		}
+		emit(Event{Type: event, Status: status, Reason: reason})
 		phase.EndAs(event, err, fields)
 	}()
 	window := verificationLimit
@@ -95,11 +118,13 @@ func (e *Evidence) Verify(ctx context.Context, model, prompt string, plan Execut
 	job := telemetry.FromContext(ctx)
 
 	modelCtx, span := telemetry.Begin(work, "model.request", "model", "", telemetry.Fields{"model": model})
+	reason = "model_error"
 	response, err := respond(modelCtx, req, func(responses.StreamEvent) {})
 	if err == nil {
 		err = work.Err()
 	}
 	if err == nil {
+		reason = "incomplete_response"
 		err = response.CompletionError()
 	}
 	u := response.Usage
@@ -113,19 +138,23 @@ func (e *Evidence) Verify(ctx context.Context, model, prompt string, plan Execut
 	if err != nil {
 		return u
 	}
-	text, ok := structuredText(response)
-	if !ok {
-		err = errVerification
+	stage = "response"
+	text, reason := structuredText(response)
+	if reason != "" {
+		err = &verificationFailure{reason: reason}
 		return u
 	}
+	stage = "validation"
+	fields["expected_checks"] = len(criteria)
 	var v verification
 	verdict, err := v.validate(text, plan.AcceptanceCriteria, records)
+	fields["received_checks"] = len(v.Checks)
 	if err != nil {
 		return u
 	}
-	for _, c := range v.Checks {
+	for i, c := range v.Checks {
 		if (index == 0) != (c.Comparison == "initial") {
-			err = errVerification
+			err = &verificationFailure{reason: "comparison_phase_mismatch", check: i + 1}
 			return u
 		}
 	}
@@ -146,16 +175,31 @@ func (e *Evidence) Verify(ctx context.Context, model, prompt string, plan Execut
 	return u
 }
 
-func structuredText(response responses.Response) (string, bool) {
-	text := ""
+func structuredText(response responses.Response) (text, reason string) {
 	for _, item := range response.Output {
 		if item.Type == "reasoning" {
 			continue
 		}
-		if item.Type != "message" || item.Phase == "commentary" || (item.Status != "" && item.Status != "completed") || len(item.Content) != 1 || item.Content[0].Type != "output_text" || item.Content[0].Text == "" || text != "" {
-			return "", false
+		switch {
+		case item.Type != "message" || item.Phase == "commentary":
+			return "", "unexpected_output_item"
+		case item.Status != "" && item.Status != "completed":
+			return "", "incomplete_message"
+		case len(item.Content) != 1:
+			return "", "invalid_content_count"
+		case item.Content[0].Type == "refusal":
+			return "", "refusal"
+		case item.Content[0].Type != "output_text":
+			return "", "unexpected_content_type"
+		case item.Content[0].Text == "":
+			return "", "empty_output"
+		case text != "":
+			return "", "multiple_messages"
 		}
 		text = item.Content[0].Text
 	}
-	return text, text != ""
+	if text == "" {
+		return "", "empty_output"
+	}
+	return text, ""
 }

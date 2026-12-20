@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"custom-harness/internal/budget"
@@ -53,6 +54,16 @@ const repairInstructions = `Return only one atomic batch of minimal patches to t
 Use a non-met criterion_id or request_gap for an explicit missed requirement. The review target is advisory. Choose locations using the full draft and new evidence, even outside that hint. Repeat the same criterion_id for all related edits, including summaries, table rows, subtotals and totals. Submit them together. Copy each original verbatim from the unchanged draft with just enough context to make it unique. For insert_after supply only the added text including separators. All anchors must be disjoint in the original draft. At most 16 patches, 2048 UTF-8 bytes per anchor and 4096 per replacement. Cite evidence_refs using request, answer or supplied IDs. Return an empty patches array if no safe improvement exists.
 If web_fetch is available, fetch missing facts in one batch of up to five citation W IDs. Use successful R excerpts only for what they directly establish. Never treat URLs alone as proof.`
 
+// This JSON is model-visible text, not HTML. Preserve literal URL separators
+// so copied anchors still match the original draft after JSON decoding.
+func repairInput(prompt, answer, plan, review string, records []observation) (string, error) {
+	var out strings.Builder
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	err := enc.Encode(map[string]any{"request": prompt, "plan": plan, "draft": answer, "review": review, "evidence": records})
+	return out.String(), err
+}
+
 func (e *Evidence) Review(ctx context.Context, model, prompt string, plan ExecutionPlan, result *Result, respond Respond, emit func(Event), repair, live bool) {
 	answer := result.Response.Text()
 	result.AddUsage(e.Verify(ctx, model, prompt, plan, answer, respond, emit))
@@ -70,9 +81,15 @@ func (e *Evidence) Review(ctx context.Context, model, prompt string, plan Execut
 	ctx, phase := telemetry.Begin(ctx, "harness.repair", "repair", "repair", telemetry.Fields{"initial_verdict": first.status})
 	outcome := "skipped_budget"
 	selected := 0
+	reason := ""
+	fields := telemetry.Fields{}
 	defer func() {
-		emit(Event{Type: "repair.finished", Status: outcome})
-		phase.EndAs("repair.finished", nil, telemetry.Fields{"selection": outcome, "selected_attempt": selected})
+		emit(Event{Type: "repair.finished", Status: outcome, Reason: reason})
+		fields["selection"], fields["selected_attempt"] = outcome, selected
+		if reason != "" {
+			fields["reason"] = reason
+		}
+		phase.EndAs("repair.finished", nil, fields)
 	}()
 	window := 45 * time.Second
 	if deadline, ok := ctx.Deadline(); ok {
@@ -93,12 +110,17 @@ func (e *Evidence) Review(ctx context.Context, model, prompt string, plan Execut
 		b, _ := json.Marshal(value)
 		return telemetry.MaskText(string(b), e.secrets...)
 	}
-	data, _ := json.Marshal(map[string]any{"request": telemetry.MaskText(prompt, e.secrets...), "plan": masked(plan), "draft": telemetry.MaskText(answer, e.secrets...), "review": masked(first.report), "evidence": e.snapshot(answer)})
+	data, err := repairInput(telemetry.MaskText(prompt, e.secrets...), telemetry.MaskText(answer, e.secrets...), masked(plan), masked(first.report), e.snapshot(answer))
+	if err != nil {
+		outcome = "repair_failed"
+		reason = "input_encoding"
+		return
+	}
 	if len(data) > 256<<10 {
 		outcome = "input_limit"
 		return
 	}
-	req := responses.NewTextRequest(model, repairInstructions, string(data))
+	req := responses.NewTextRequest(model, repairInstructions, data)
 	req.Text = &responses.TextConfig{Format: json.RawMessage(patchFormat)}
 	ConfigureFunctions(&req, functions)
 	release, ok := budget.From(ctx).ReserveRecheck()
@@ -139,13 +161,21 @@ func (e *Evidence) Review(ctx context.Context, model, prompt string, plan Execut
 		outcome = "repair_failed"
 		return
 	}
-	text, ok := structuredText(candidate.Response)
-	if !ok {
+	text, failure := structuredText(candidate.Response)
+	if failure != "" {
+		reason = failure
 		outcome = "invalid_patch"
 		return
 	}
 	revised, err := applyPatches(answer, text, first.report, e.records)
 	if err != nil {
+		var failure *patchFailure
+		if errors.As(err, &failure) {
+			reason = failure.reason
+			if failure.position > 0 {
+				fields["patch_position"] = failure.position
+			}
+		}
 		outcome = "invalid_patch"
 		return
 	}

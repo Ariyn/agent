@@ -111,3 +111,25 @@ func TestRelatedEditsFailTogether(t *testing.T) {
 		})
 	}
 }
+
+func TestRepairURLAnchor(t *testing.T) {
+	const draft = "link https://example.org/?a=1&b=2"
+	data, err := repairInput("request", draft, "plan", "review", nil)
+	if err != nil || !strings.Contains(data, draft) {
+		t.Fatal(data, err)
+	}
+	v := verification{Checks: []check{{ID: "A", Status: "unmet"}}}
+	patch := answerPatch{ID: "A", Original: draft, Replacement: "updated", Refs: []string{"answer"}, Operation: "replace"}
+	apply := func() (string, error) {
+		b, _ := json.Marshal(map[string]any{"patches": []answerPatch{patch}})
+		return applyPatches(draft, string(b), v, nil)
+	}
+	if got, err := apply(); err != nil || got != "updated" {
+		t.Fatal(got, err)
+	}
+	patch.Original = strings.Replace(draft, "&", `\u0026`, 1)
+	_, err = apply()
+	if f, ok := err.(*patchFailure); !ok || f.position != 1 || f.reason != "anchor_not_found" {
+		t.Fatal(err)
+	}
+}
