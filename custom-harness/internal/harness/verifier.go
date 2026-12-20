@@ -13,8 +13,10 @@ import (
 )
 
 const (
-	verificationLimit = 25 * time.Second
-	responseReserve   = 2 * time.Second
+	verificationLimit = 45 * time.Second
+	// Keep repair eligible even when a full second verification window won't fit.
+	reverificationReserve = 25 * time.Second
+	responseReserve       = 2 * time.Second
 )
 
 // Count backwards from the parent deadline so unused time stays available.
@@ -74,6 +76,7 @@ func (e *Evidence) Verify(ctx context.Context, model, prompt string, plan Execut
 	if deadline, ok := ctx.Deadline(); ok {
 		window = stageWindow(time.Until(deadline), window, responseReserve)
 	}
+	fields["window_ms"] = window.Milliseconds()
 	if window < 3*time.Second {
 		event, status = "verification.skipped", "skipped_budget"
 		return nil
