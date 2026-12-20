@@ -27,8 +27,9 @@ type check struct {
 	External   *bool    `json:"requires_observation"`
 }
 type verification struct {
-	Checks []check  `json:"checks"`
-	Gaps   []string `json:"request_gaps"`
+	warnings []verificationFailure
+	Checks   []check  `json:"checks"`
+	Gaps     []string `json:"request_gaps"`
 }
 
 // Only fixed codes and one-based positions cross the telemetry boundary.
@@ -82,33 +83,42 @@ func (v *verification) validate(text string, criteria []AcceptanceCriterion, rec
 			return fail("missing_refs")
 		case c.Status != "met" && c.Status != "unmet" && c.Status != "unverifiable":
 			return fail("invalid_status")
-		case c.Status != "unverifiable" && len(c.Refs) == 0:
-			return fail("empty_refs")
-		case c.Status != "met" && strings.TrimSpace(*c.Next) == "":
-			return fail("empty_next_action")
+		}
+		warning := verificationFailure{check: i + 1}
+		if len(c.Refs) == 0 && (c.Status != "unverifiable" || c.Comparison == "better") {
+			warning.reason = "empty_refs"
 		}
 		observed := false
 		for j, id := range c.Refs {
 			o, ok := refs[id]
 			if !ok {
-				return "", &verificationFailure{reason: "unknown_ref", check: i + 1, ref: j + 1}
+				warning.reason, warning.ref = "unknown_ref", j+1
+				break
 			}
 			if o.Kind == "tool" && o.Success && !o.Truncated && strings.TrimSpace(o.Body) != "" {
 				observed = true
 			}
 		}
-		// A comparative preference must not override missing external support.
-		if c.Comparison == "better" && *c.External && !observed {
-			return fail("unsupported_external_improvement")
+		if warning.reason == "" && *c.External && !observed && (c.Status == "met" || c.Comparison == "better") {
+			warning.reason = "missing_observation"
+		}
+		if warning.reason != "" {
+			v.warnings = append(v.warnings, warning)
+			c.Status = "unverifiable"
+			c.Refs = []string{}
+			c.Finding = "The cited evidence does not support a reliable verdict."
+			if strings.TrimSpace(*c.Next) == "" {
+				*c.Next = "Obtain direct evidence for this criterion."
+			}
+			// Preserve initial and worse so phase and regression checks still apply.
+			if c.Comparison == "better" {
+				c.Comparison = "same"
+			}
+		}
+		if c.Status != "met" && strings.TrimSpace(*c.Next) == "" {
+			return fail("empty_next_action")
 		}
 		switch c.Status {
-		case "met":
-			if *c.External && !observed {
-				c.Status = "unverifiable"
-				c.Finding = "No complete successful tool observation supports this external claim."
-				*c.Next = "Obtain direct evidence."
-				unknown = true
-			}
 		case "unmet":
 			revision = true
 		case "unverifiable":

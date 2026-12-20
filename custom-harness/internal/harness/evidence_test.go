@@ -63,7 +63,7 @@ func TestVerdict(t *testing.T) {
 	}
 	const base = `{"checks":[{"criterion_id":"AC1","target":"","comparison":"initial","status":"met","refs":["answer","W1"],"finding":"stock","next_action":"check","requires_observation":true}],"request_gaps":[]}`
 	for _, tc := range []struct{ from, to, want string }{
-		{"initial", "better", ""}, {"W1", "W1", "inconclusive"}, {"W1", "S2", "verified"}, {"W1", "S3", "inconclusive"}, {"W1", "S4", "inconclusive"}, {"W1", "S99", ""}, {"AC1", "AC2", ""}, {"met", "unmet", "needs_revision"}, {"true", "false", "verified"}, {"[]", `["gap"]`, "needs_revision"}, {`"next_action":"check",`, "", ""},
+		{"initial", "better", "inconclusive"}, {"W1", "W1", "inconclusive"}, {"W1", "S2", "verified"}, {"W1", "S3", "inconclusive"}, {"W1", "S4", "inconclusive"}, {"W1", "S99", "inconclusive"}, {"AC1", "AC2", ""}, {"met", "unmet", "needs_revision"}, {"true", "false", "verified"}, {"[]", `["gap"]`, "needs_revision"}, {`"next_action":"check",`, "", ""},
 	} {
 		var v verification
 		got, err := v.validate(strings.Replace(base, tc.from, tc.to, 1), []AcceptanceCriterion{{ID: "AC1"}}, []observation{{ID: "W1", Kind: "search"}, {ID: "S2", Kind: "tool", Success: true, Body: "available"}, {ID: "S3", Kind: "tool", Success: true, Body: "available", Truncated: true}, {ID: "S4", Kind: "tool", Body: "failed"}})
@@ -105,11 +105,10 @@ func TestVerificationFailureReasons(t *testing.T) {
 	for _, tc := range []struct{ from, to, reason string }{
 		{`"ok"`, `""`, "missing_finding"},
 		{"AC1", "AC2", "criterion_id_mismatch"},
-		{`["answer"]`, `[]`, "empty_refs"},
+		{`["answer"]`, `null`, "missing_refs"},
 		{`"met"`, `"unmet"`, "empty_next_action"},
 		{`"initial"`, `"unknown"`, "invalid_comparison"},
 		{`"met"`, `"unknown"`, "invalid_status"},
-		{`"answer"`, `"sensitive-value"`, "unknown_ref"},
 		{`"checks"`, `"bad-key"`, "invalid_schema"},
 		{`"checks"`, `checks`, "invalid_json"},
 		{`"checks":[`, `"checks":[`, "check_count_mismatch"},
@@ -134,5 +133,46 @@ func TestStructuredTextFailureReasons(t *testing.T) {
 		if _, reason := structuredText(resp); reason != tc.reason {
 			t.Fatal(reason)
 		}
+	}
+}
+
+func TestReferenceDowngradeIsLocal(t *testing.T) {
+	const input = `{"checks":[
+	{"criterion_id":"AC1","comparison":"better","status":"met","refs":[],"finding":"ok","next_action":"","requires_observation":false},
+	{"criterion_id":"AC2","comparison":"same","status":"unmet","refs":["answer"],"finding":"gap","next_action":"fix","requires_observation":false}
+	],"request_gaps":[]}`
+	criteria := []AcceptanceCriterion{{ID: "AC1"}, {ID: "AC2"}}
+	for _, tc := range []struct{ from, to, reason string }{
+		{"met", "unmet", "empty_refs"},
+		{`"refs":[]`, `"refs":["answer","bad"]`, "unknown_ref"},
+		{`"refs":[]`, `"refs":["request"]`, "missing_observation"},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			raw := strings.Replace(input, tc.from, tc.to, 1)
+			if tc.reason == "missing_observation" {
+				raw = strings.Replace(raw, "false", "true", 1)
+			}
+			var v verification
+			status, err := v.validate(raw, criteria, nil)
+			if err != nil || status != "needs_revision" || len(v.warnings) != 1 || v.warnings[0].reason != tc.reason {
+				t.Fatalf("%s %v %+v", status, err, v)
+			}
+			first, second := v.Checks[0], v.Checks[1]
+			if first.Status != "unverifiable" || len(first.Refs) != 0 || *first.Next == "" || first.Comparison != "same" || second.Status != "unmet" || second.Refs[0] != "answer" {
+				t.Fatal(v)
+			}
+			old := verification{Checks: []check{{ID: "AC1", Status: "unmet"}, second}}
+			if improved(old, v) {
+				t.Fatal("unsupported improvement")
+			}
+			v.Checks[1].Comparison = "better"
+			if !improved(old, v) {
+				t.Fatal("lost independent improvement")
+			}
+			old.Checks[0].Status = "met"
+			if improved(old, v) {
+				t.Fatal("lost prior success")
+			}
+		})
 	}
 }

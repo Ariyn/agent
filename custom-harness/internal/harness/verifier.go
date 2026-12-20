@@ -158,6 +158,14 @@ func (e *Evidence) Verify(ctx context.Context, model, prompt string, plan Execut
 			return u
 		}
 	}
+	for _, w := range v.warnings {
+		detail := telemetry.Fields{"attempt": index, "reason": w.reason, "check_position": w.check}
+		if w.ref > 0 {
+			detail["ref_position"] = w.ref
+		}
+		job.Log(ctx, "verification.check_downgraded", detail)
+	}
+	fields["downgraded_checks"] = len(v.warnings)
 	e.attempts[index].report = v
 	event, status = "verification.completed", verdict
 	counts := map[string]int{"met": 0, "unmet": 0, "unverifiable": 0}

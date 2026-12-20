@@ -21,7 +21,7 @@ func TestObserveHTTP(t *testing.T) {
 		mode, status   string
 		credits, calls int
 	}{
-		{"valid", "verified", 37, 3}, {"invalid", "verification_error", 37, 3}, {"ref", "verification_error", 37, 3}, {"comparison", "verification_error", 37, 3}, {"disconnect", "verification_error", 37, 3}, {"credits", "skipped_budget", 36, 2}, {"deadline", "skipped_budget", 60, 2},
+		{"valid", "verified", 37, 3}, {"invalid", "verification_error", 37, 3}, {"ref", "inconclusive", 37, 3}, {"comparison", "verification_error", 37, 3}, {"disconnect", "verification_error", 37, 3}, {"credits", "skipped_budget", 36, 2}, {"deadline", "skipped_budget", 60, 2},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			capture, observer := startOTLP(t, "100", "fixture-secret")
@@ -98,7 +98,7 @@ func TestObserveHTTP(t *testing.T) {
 			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || result.Response != "42" || result.Usage == nil || result.Usage.InputTokens != 11*paid || capture.sum("harness.model.tokens") != int64(13*paid) || calls != tc.calls || status != tc.status || (b != nil && spent != 1+12*calls) {
 				t.Fatalf("calls %d status %s spent %d body %s", calls, status, spent, w.Body.String())
 			}
-			wantReason := map[string]string{"invalid": "invalid_request_gaps", "ref": "unknown_ref", "comparison": "comparison_phase_mismatch", "disconnect": "model_error"}[tc.mode]
+			wantReason := map[string]string{"invalid": "invalid_request_gaps", "comparison": "comparison_phase_mismatch", "disconnect": "model_error"}[tc.mode]
 			if reason != wantReason {
 				t.Fatalf("event reason %q, want %q", reason, wantReason)
 			}
@@ -113,28 +113,27 @@ func TestObserveHTTP(t *testing.T) {
 					t.Fatal("missing verifier span reason")
 				}
 			}
+			var logged, warned bool
 			for _, l := range capture.logs {
 				if strings.Contains(l.String(), "private-invalid-id") {
 					t.Fatal("invalid reference leaked")
 				}
-				if field(l.Attributes, "verdict") == tc.status {
-					if field(l.Attributes, "reason") != wantReason {
-						t.Fatal("log and event reasons differ")
+				if field(l.Attributes, "reason") == "unknown_ref" {
+					values := map[string]int64{}
+					for _, a := range l.Attributes {
+						values[a.Key] = a.Value.GetIntValue()
 					}
-					if tc.mode == "ref" {
-						if field(l.Attributes, "failure_stage") != "validation" {
-							t.Fatal("wrong failure stage")
-						}
-						values := map[string]int64{}
-						for _, a := range l.Attributes {
-							values[a.Key] = a.Value.GetIntValue()
-						}
-						if values["check_position"] != 1 || values["ref_position"] != 2 || values["expected_checks"] != 1 || values["received_checks"] != 1 {
-							t.Fatal(values)
-						}
-					}
-					return
+					warned = values["check_position"] == 1 && values["ref_position"] == 2
 				}
+				if field(l.Attributes, "verdict") == tc.status && field(l.Attributes, "reason") == wantReason {
+					logged = true
+				}
+			}
+			if warned != (tc.mode == "ref") {
+				t.Fatal("unexpected downgrade logging", warned)
+			}
+			if logged {
+				return
 			}
 			t.Fatal("missing verification log")
 		})
