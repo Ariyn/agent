@@ -15,8 +15,15 @@ import (
 	"custom-harness/internal/telemetry"
 )
 
+func (config runConfig) jobTimeout() time.Duration {
+	if config.repair {
+		return budget.RepairJobTimeout
+	}
+	return budget.JobTimeout
+}
+
 func serve(ctx context.Context, addr, token string, config runConfig, emit func(harness.Event), log io.Writer, observer *telemetry.Provider) error {
-	handler, err := httpapi.NewObservedHandler(ctx, token, budget.JobTimeout, func(ctx context.Context, prompt string) (httpapi.Result, error) {
+	handler, err := httpapi.NewObservedHandler(ctx, token, config.jobTimeout(), func(ctx context.Context, prompt string) (httpapi.Result, error) {
 		requestConfig := config
 		if config.toolsPath != "" {
 			requestConfig.tools = toolConfig{}

@@ -32,7 +32,7 @@ def capture(url, prompt, token):
     error = None
     try:
         try:
-            stream = build_opener(NoRedirect).open(request, timeout=135)
+            stream = build_opener(NoRedirect).open(request, timeout=165)
         except HTTPError as exc:
             stream = exc
         with stream:

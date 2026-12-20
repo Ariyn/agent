@@ -15,7 +15,8 @@ import (
 )
 
 const (
-	JobTimeout = 120 * time.Second
+	JobTimeout       = 120 * time.Second
+	RepairJobTimeout = 150 * time.Second
 
 	Prepare      = "prepare"
 	ModelRequest = "model_request"

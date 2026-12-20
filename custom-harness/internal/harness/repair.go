@@ -70,7 +70,7 @@ func (e *Evidence) Review(ctx context.Context, model, prompt string, plan Execut
 	}()
 	window := 45 * time.Second
 	if deadline, ok := ctx.Deadline(); ok {
-		window = min(window, time.Until(deadline)-17*time.Second)
+		window = stageWindow(time.Until(deadline), window, verificationLimit+responseReserve)
 	}
 	if window < 8*time.Second {
 		return

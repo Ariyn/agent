@@ -71,7 +71,7 @@ openssl rand -hex 32
 go -C custom-harness run ./cmd/harness -env-file ../.env -listen 127.0.0.1:8081
 ```
 
-[HTTP 호출 예제](custom-harness/README.md#http-서비스)를 참고하세요. `GET /healthz`로 상태를 확인할 수 있습니다. `POST /v1/run`은 Bearer 토큰과 JSON 본문 `{"prompt":"..."}`을 받아 `response`와 `usage`를 반환합니다. 요청 본문은 최대 16 KiB, 동시 실행은 인스턴스당 1건, 실행 시간은 최대 120초입니다.
+[HTTP 호출 예제](custom-harness/README.md#http-서비스)를 참고하세요. `GET /healthz`로 상태를 확인할 수 있습니다. `POST /v1/run`은 Bearer 토큰과 JSON 본문 `{"prompt":"..."}`을 받아 `response`와 `usage`를 반환합니다. 요청 본문은 최대 16 KiB, 동시 실행은 인스턴스당 1건, 실행 시간은 기본 120초이며 HTTP 자동 보완을 활성화하면 최대 150초입니다.
 
 ### 테스트
 

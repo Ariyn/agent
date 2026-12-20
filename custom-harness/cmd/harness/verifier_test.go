@@ -111,3 +111,15 @@ func TestVerifierMode(t *testing.T) {
 		}
 	}
 }
+
+func TestHTTPJobTimeout(t *testing.T) {
+	for _, c := range []runConfig{{}, {requirePlan: true}, {requirePlan: true, observeVerification: true}} {
+		if c.jobTimeout() != 120*time.Second {
+			t.Fatal("default deadline changed")
+		}
+	}
+	c := runConfig{requirePlan: true, observeVerification: true, repair: true}
+	if c.jobTimeout() != 150*time.Second {
+		t.Fatal("repair deadline")
+	}
+}

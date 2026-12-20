@@ -144,3 +144,17 @@ func TestRepairUsesOnlyCitationReader(t *testing.T) {
 		t.Fatal(n, e.records)
 	}
 }
+
+func TestVerificationAndRepairWindows(t *testing.T) {
+	for _, tc := range []struct{ left, verify, repair time.Duration }{
+		{150, 25, 45}, {58, 25, 31}, {35, 25, 8}, {30, 25, 3}, {5, 3, 0}, {1, 0, 0},
+	} {
+		left := tc.left * time.Second
+		if got := stageWindow(left, verificationLimit, responseReserve); got != tc.verify*time.Second {
+			t.Errorf("remaining %s verification %s", left, got)
+		}
+		if got := stageWindow(left, 45*time.Second, verificationLimit+responseReserve); got != tc.repair*time.Second {
+			t.Errorf("remaining %s repair %s", left, got)
+		}
+	}
+}
