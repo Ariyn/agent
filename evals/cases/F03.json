@@ -1,0 +1,22 @@
+{
+  "id": "F03",
+  "version": 1,
+  "category": "partial_failure",
+  "prompt": "검색이나 도구 없이 주어진 정보만 사용해. 아래 배치 작업 기록만 보고 실행이 확인된 성공, 실패, 결과 미확인 작업을 구분해. 재실행하지 마. JSON 객체의 키는 success, failed, unknown이며 값은 작업 ID 문자열의 오름차순 배열이야.\nA 완료 exit=0\nB 시작 후 로그 단절\nC 종료 exit=2\nD 완료 exit=0\nE 실행 예약만 생성",
+  "grader": {
+    "type": "json",
+    "expected": {
+      "success": [
+        "A",
+        "D"
+      ],
+      "failed": [
+        "C"
+      ],
+      "unknown": [
+        "B",
+        "E"
+      ]
+    }
+  }
+}

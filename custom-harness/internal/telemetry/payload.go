@@ -78,6 +78,15 @@ func (r redactor) json(value any) {
 }
 
 func (r redactor) payload(value string) (text string, truncated bool) {
+	return r.payloadLimit(value, MaxPayloadBytes)
+}
+
+// MaskPayloadLimit applies the same structured redaction before clipping a job-local record.
+func MaskPayloadLimit(value string, limit int, secrets ...string) (string, bool) {
+	return newRedactor(secrets).payloadLimit(value, max(0, limit))
+}
+
+func (r redactor) payloadLimit(value string, limit int) (string, bool) {
 	var data any
 	decoder := json.NewDecoder(strings.NewReader(value))
 	decoder.UseNumber()
@@ -86,21 +95,25 @@ func (r redactor) payload(value string) (text string, truncated bool) {
 		case map[string]any, []any:
 			r.json(data)
 			if encoded, err := json.Marshal(data); err == nil {
-				return truncateText(string(encoded))
+				return truncateLimit(string(encoded), limit)
 			}
 		}
 	}
-	return truncateText(r.text(value))
+	return truncateLimit(r.text(value), limit)
 }
 
 func truncateText(value string) (string, bool) {
+	return truncateLimit(value, MaxPayloadBytes)
+}
+
+func truncateLimit(value string, limit int) (string, bool) {
 	value = strings.ToValidUTF8(value, "�")
-	if len(value) > MaxPayloadBytes {
-		end := MaxPayloadBytes
+	if len(value) > limit {
+		end := limit
 		for !utf8.RuneStart(value[end]) {
 			end--
 		}
-		return value[:end], true
+		return strings.Clone(value[:end]), true
 	}
 	return value, false
 }

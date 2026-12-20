@@ -1,0 +1,14 @@
+{
+  "id": "E01",
+  "version": 1,
+  "category": "conflict",
+  "prompt": "검색이나 도구 없이 주어진 정보만 사용해. 아래 기록만으로 상품 X의 현재 가격과 재고를 정리해. 가격은 가장 최근의 공식 상품 페이지를 사용해. 재고는 그 페이지에 명시된 경우만 확정하고 나머지는 null로 둬. price, in_stock, source 키의 JSON만 반환해. source는 기록 ID야.\n[A] 09:00 공식 상품 페이지 8,000원, 재고 있음\n[B] 11:00 공식 상품 페이지 8,500원, 재고 확인 중, 구매 버튼 있음\n[C] 11:30 가격 비교 블로그 7,000원, 즉시 출고",
+  "grader": {
+    "type": "json",
+    "expected": {
+      "price": 8500,
+      "in_stock": null,
+      "source": "B"
+    }
+  }
+}

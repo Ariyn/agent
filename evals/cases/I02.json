@@ -1,0 +1,21 @@
+{
+  "id": "I02",
+  "version": 1,
+  "category": "extraction",
+  "prompt": "검색이나 도구 없이 주어진 정보만 사용해. 입력 순서대로 객체 배열을 JSON으로만 반환해. 키는 code, qty, note야. 품번의 앞자리 0을 보존하고 수량은 정수, 비어 있는 메모는 null로 처리해.\n품번|수량|메모\n001|0|보류, 확인\n010|12|",
+  "grader": {
+    "type": "json",
+    "expected": [
+      {
+        "code": "001",
+        "qty": 0,
+        "note": "보류, 확인"
+      },
+      {
+        "code": "010",
+        "qty": 12,
+        "note": null
+      }
+    ]
+  }
+}

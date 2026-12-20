@@ -258,11 +258,14 @@ func runLoop(ctx context.Context, state *executionState, maxSteps int, respond R
 				}
 			}
 			steps.end(toolCtx, toolStep, output, toolErr)
-			id := evidenceFrom(ctx).recordTool(toolStep, call.Arguments, output, toolErr)
 			event.Type, event.Status = "tool.finished", "completed"
 			if toolErr != nil {
 				event.Status = "failed"
-				message, err := json.Marshal(map[string]string{"error": toolErr.Error()})
+				details := map[string]string{"error": toolErr.Error()}
+				if errors.Is(toolErr, errSource) {
+					details["hint"] = "Copy an exact URL from existing search results, including the query string. Do not guess URLs."
+				}
+				message, err := json.Marshal(details)
 				if err != nil {
 					toolPhase.End(telemetry.At(err, "tool", "other"), nil)
 					return result, err
@@ -276,12 +279,15 @@ func runLoop(ctx context.Context, state *executionState, maxSteps int, respond R
 				toolPhase.End(err, telemetry.Fields{"output": telemetry.Payload(output)})
 				return result, err
 			}
-			toolPhase.End(telemetry.At(toolErr, "tool", "other"), telemetry.Fields{"output": telemetry.Payload(output)})
+			fields := telemetry.Fields{"output": telemetry.Payload(output)}
+			var code fetchError
+			if errors.As(toolErr, &code) {
+				fields["fetch_error"] = string(code)
+			}
+			toolPhase.End(telemetry.At(toolErr, "tool", "other"), fields)
 			record(event)
 			result.ToolCalls = append(result.ToolCalls, ToolCall{Server: function.Server, Name: call.Name, Status: event.Status, MCP: function.MCP})
-			if id != "" {
-				output = "[" + id + "]\n" + output
-			}
+			output = logFrom(ctx).toolOutput(toolStep.Seq, output, toolErr)
 			request.Input = append(request.Input, responses.FunctionCallOutput{
 				Type:   "function_call_output",
 				CallID: call.CallID,
@@ -314,6 +320,7 @@ func runLoop(ctx context.Context, state *executionState, maxSteps int, respond R
 		if err := ctx.Err(); err != nil {
 			return result, telemetry.At(err, "model", "model_error")
 		}
+		logFrom(ctx).enableReaders(&request, registry)
 		planned, webCalls, finalReason := planBudgetRequest(workCtx, request, registry, round, state.finalize)
 		activeCtx := workCtx
 		if finalReason != "" {
@@ -422,7 +429,7 @@ func runLoop(ctx context.Context, state *executionState, maxSteps int, respond R
 				record(Event{Round: round, Type: "model.text.delta", Delta: event.Delta})
 			case event.Type == "response.output_item.done" && event.Item != nil:
 				if event.Item.ID != "" {
-					evidenceFrom(ctx).web(modelStep, *event.Item)
+					logFrom(ctx).web(*event.Item)
 					countSearch(*event.Item)
 				}
 				if ledger != nil && event.Item.Type == "web_search_call" && event.Item.Action != nil {
@@ -452,7 +459,7 @@ func runLoop(ctx context.Context, state *executionState, maxSteps int, respond R
 		}
 		var citations []string
 		for _, item := range response.Output {
-			evidenceFrom(ctx).web(modelStep, item)
+			logFrom(ctx).web(item)
 			countSearch(item)
 			recordSearch(item)
 			for _, content := range item.Content {

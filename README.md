@@ -4,7 +4,7 @@ Go로 OpenAI Responses API를 직접 호출하는 HTTP 에이전트입니다. �
 
 [로컬 실행](#로컬-실행) · [하네스 가이드](custom-harness/README.md)
 
-HTTP 서버에서 [Planner](custom-harness/docs/planner.md)를 사용하려면 `HARNESS_PLANNER_MODE=required`를 설정합니다. 기본값은 `off`입니다. 활성화하면 실행 전 모델을 한 번 더 호출해 계획과 완료 기준을 생성합니다. 유효한 계획을 얻지 못하면 실행을 중단합니다. HTTP 응답의 `usage`에는 두 단계의 사용량이 합산됩니다.
+한 실행 루프에서 모델이 직접 응답하거나 필요한 도구를 호출합니다. 도구 결과를 확인한 모델이 후속 작업을 결정하며 새 호출 없이 답하면 종료합니다. HTTP 응답의 `usage`는 실행 중 모델 사용량의 합계입니다.
 
 ## 실행 구조
 
@@ -71,7 +71,7 @@ openssl rand -hex 32
 go -C custom-harness run ./cmd/harness -env-file ../.env -listen 127.0.0.1:8081
 ```
 
-[HTTP 호출 예제](custom-harness/README.md#http-서비스)를 참고하세요. `GET /healthz`로 상태를 확인할 수 있습니다. `POST /v1/run`은 Bearer 토큰과 JSON 본문 `{"prompt":"..."}`을 받아 `response`와 `usage`를 반환합니다. 요청 본문은 최대 16 KiB, 동시 실행은 인스턴스당 1건, 실행 시간은 기본 120초이며 HTTP 자동 보완을 활성화하면 최대 150초입니다.
+[HTTP 호출 예제](custom-harness/README.md#http-서비스)를 참고하세요. `GET /healthz`로 상태를 확인할 수 있습니다. `POST /v1/run`은 Bearer 토큰과 JSON 본문 `{"prompt":"..."}`을 받아 `response`와 `usage`를 반환합니다. 요청 본문은 최대 16 KiB, 동시 실행은 인스턴스당 1건, 실행 시간은 최대 120초입니다.
 
 ### 테스트
 
@@ -93,4 +93,4 @@ pnpm test:browser
 ## 구현 범위와 다음 과제
 
 - **작업 재개** · [SQLite 체크포인트](custom-harness/docs/memory-checkpoint.md)는 Unix 환경에서 기본 도구를 쓰는 CLI 작업에서 사용할 수 있습니다. [HTTP 작업 저장과 재개](custom-harness/docs/supabase.md)는 설계 단계입니다.
-- **완료 판단** · [계획과 완료 기준을 먼저 만드는 실험](custom-harness/docs/plan-and-acceptance-experiment.md)을 진행했습니다. [계획 생성](custom-harness/docs/planner.md)과 [실행 근거 수집](custom-harness/docs/evidence.md)을 하네스에 통합하는 작업은 남아 있습니다.
+- **실행 기록** · [도구 결과 재조회와 웹 자료 확인](custom-harness/docs/evidence.md)을 지원합니다. 품질은 [외부 평가](evals/README.md)로 측정합니다.

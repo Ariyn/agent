@@ -1,0 +1,15 @@
+{
+  "id": "M01",
+  "version": 1,
+  "category": "arithmetic",
+  "prompt": "검색이나 도구 없이 주어진 정보만 사용해. 전시 재료를 주문해. A는 개당 12,500원 3개, B는 8,400원 2개야. A에만 10% 할인하고, 할인 후 상품 합계가 51,000원 미만이면 배송비 3,000원을 더해. 예산 55,000원에서 남는 금액까지 계산해. JSON 객체만 반환하고 키는 goods(할인 후 상품 합계), shipping, total, remaining, 값은 모두 원 단위 정수로 해.",
+  "grader": {
+    "type": "json",
+    "expected": {
+      "goods": 50550,
+      "shipping": 3000,
+      "total": 53550,
+      "remaining": 1450
+    }
+  }
+}

@@ -21,7 +21,7 @@ import (
 	"custom-harness/internal/telemetry"
 )
 
-const defaultInstructions = "You are an engineering assistant. Respond in the user's language and state any assumptions that affect your answer."
+const defaultInstructions = "You are an engineering assistant. Respond in the user's language and state any assumptions that affect your answer. Answer simple requests directly. Break down complex work as needed, verify results with available evidence, and state what remains unconfirmed."
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -205,36 +205,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (err erro
 		playwrightScript: *playwrightScript, stream: *stream || *listen != "",
 		toolsPath: toolsPath, manageTools: *manageTools,
 		budget: jobBudget,
-	}
-	if *listen != "" {
-		switch configValue(dotenv, "HARNESS_PLANNER_MODE") {
-		case "", "off":
-		case "required":
-			config.requirePlan = true
-		default:
-			return errors.New("HARNESS_PLANNER_MODE must be off or required")
-		}
-		switch configValue(dotenv, "HARNESS_VERIFIER_MODE") {
-		case "", "off":
-		case "observe", "repair":
-			if !config.requirePlan {
-				return errors.New("HARNESS_VERIFIER_MODE requires HARNESS_PLANNER_MODE=required")
-			}
-			config.observeVerification = true
-			config.repair = configValue(dotenv, "HARNESS_VERIFIER_MODE") == "repair"
-			if config.repair {
-				switch configValue(dotenv, "HARNESS_REPAIR_MAX_ATTEMPTS") {
-				case "", "1":
-				case "0":
-					config.repair = false
-				default:
-					return errors.New("HARNESS_REPAIR_MAX_ATTEMPTS must be 0 or 1")
-				}
-			}
-			config.agentToken = configValue(dotenv, "AGENT_API_TOKEN")
-		default:
-			return errors.New("HARNESS_VERIFIER_MODE must be off, observe or repair")
-		}
 	}
 	if *dryRun || *listen != "" {
 		config.tools, err = loadTools(toolsPath)

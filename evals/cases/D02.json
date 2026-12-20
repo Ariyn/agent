@@ -1,0 +1,13 @@
+{
+  "id": "D02",
+  "version": 1,
+  "category": "research",
+  "prompt": "검색이나 도구 없이 주어진 정보만 사용해. 실험 1은 성공 9건/시도 10건, 실험 2는 30건/90건이야. 전체 시도 기준 성공률과 두 실험 성공률의 단순 평균을 구해. 백분율로 환산하고 마지막에 소수점 아래를 반올림해 정수로 반환해. JSON 객체만 쓰고 키는 pooled_pct, mean_pct로 해.",
+  "grader": {
+    "type": "json",
+    "expected": {
+      "pooled_pct": 39,
+      "mean_pct": 62
+    }
+  }
+}

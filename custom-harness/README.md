@@ -2,7 +2,11 @@
 
 Go 1.25 이상에서 실행한다. 모델 요청은 `POST https://api.openai.com/v1/responses`로 직접 보낸다.
 
-## 실행
+## 실행 원칙
+
+**작업은 기본적으로 [HTTP 서비스](#http-서비스)에 `POST /v1/run` 요청을 보내 실행한다.** 새 기능을 설계하고 구현할 때도 HTTP 요청 경로를 우선한다. CLI에서 프롬프트를 직접 실행하는 방식은 테스트용으로만 사용한다.
+
+## CLI 테스트
 
 저장소 루트에서 실행한다. `-dry-run`을 붙이면 API를 호출하지 않고 요청 본문을 출력한다.
 
@@ -92,7 +96,7 @@ go -C custom-harness run ./cmd/harness -model gpt-6-luna \
 }
 ```
 
-모델이 `function_call`을 내보내면 하네스가 인자를 확인하고 파일을 읽는다. 다음 `input`은 기존 입력, 직전 모델 출력 항목, 호출별 결과 순서로 구성한다. 호출이 여러 개면 모델이 반환한 순서대로 실행한다. 모델이 새 호출 없이 응답을 완료하면 루프가 끝난다. 한 실행은 모델 요청 최대 24회, 전체 제한 시간은 기본 120초이며 HTTP 자동 보완을 활성화하면 150초다. [Function calling](https://developers.openai.com/api/docs/guides/function-calling)
+모델이 `function_call`을 내보내면 하네스가 인자를 확인하고 파일을 읽는다. 다음 `input`은 기존 입력, 직전 모델 출력 항목, 호출별 결과 순서로 구성한다. 호출이 여러 개면 모델이 반환한 순서대로 실행한다. 모델이 새 호출 없이 응답을 완료하면 루프가 끝난다. 한 실행은 모델 요청 최대 24회, 전체 제한 시간은 120초다. [Function calling](https://developers.openai.com/api/docs/guides/function-calling)
 
 ```json
 {
@@ -132,9 +136,14 @@ PLAYWRIGHT_ORIGIN=http://127.0.0.1:8767 go -C custom-harness run ./cmd/harness \
 
 웹 검색을 켜면 모델 응답 한 건당 Responses 내장 도구 호출 상한은 기본 12회다. `-max-tool-calls`로 조정할 수 있고, `-max-tool-calls 0`은 API 기본 동작을 사용한다. JSONL의 `web_search.action`은 도구 호출 단위이고, `web_search.completed`는 검색어 단위다. [Responses API 요청 명세](https://developers.openai.com/api/reference/resources/responses/methods/create)
 
+라이브 검색의 `web_fetch`는 이번 실행에서 관측한 공개 HTTPS URL을 쿼리 문자열까지 그대로 받는다. `focus`는 유니코드 문자 128개까지이며 빈 문자열이면 처음부터 읽는다. 입력 오류(`invalid_arguments`, `invalid_url`, `focus_too_long`, `source_not_observed`)는 도구 자체의 5회 한도를 차감하지 않는다. 전체 실행 예산은 별도로 적용한다. 관측하지 않은 주소라면 기존 검색 결과에서 정확한 주소를 다시 선택한다.
+
+유효한 조회는 캐시 적중과 네트워크 실패를 포함해 5회까지 허용한다. 이후에는 `fetch_limit_exceeded`를 반환한다. 접근 정책 위반은 `source_disallowed`, 통신 실패는 `network_error`, HTTP 상태 오류는 `http_error`, 본문 문제는 `unsupported_content`, `content_too_large`, `empty_content`로 구분한다. 모델에는 JSON의 `error`로, 실행 로그에는 `tool.finished`의 `fetch_error`로 기록한다.
+
+
 ### 잡 예산
 
-`-budget-file`에 [JSON 설정 예시](budget.example.json)처럼 총점과 행동별 양의 정수 가중치를 지정한다. 예시의 총점은 60점이다. CLI와 HTTP 서버는 실행마다 새 잔액을 만들고, 전체 마감(기본 120초, HTTP 자동 보완 활성 시 150초)과 최초 실행 루프의 모델 요청 최대 24회도 적용한다.
+`-budget-file`에 [JSON 설정 예시](budget.example.json)처럼 총점과 행동별 양의 정수 가중치를 지정한다. 예시의 총점은 60점이다. CLI와 HTTP 서버는 실행마다 새 잔액을 만들고, 전체 마감 120초와 실행 루프의 모델 요청 최대 24회도 적용한다.
 
 ```sh
 go -C custom-harness run ./cmd/harness -budget-file budget.example.json \
@@ -255,6 +264,6 @@ curl -fsS http://127.0.0.1:8081/healthz
 )
 ```
 
-`POST /v1/run`은 `response`와 전체 모델 왕복의 `usage`를 반환한다. 웹 검색이나 Playwright를 켜면 각각 `webSearches`, `toolCalls`도 포함한다. 서비스는 요청 본문 16 KiB, 인스턴스당 동시 실행 1건, 요청당 기본 120초 제한(자동 보완 활성 시 150초)과 기존 오류 응답을 적용한다.
+`POST /v1/run`은 `response`와 전체 모델 왕복의 `usage`를 반환한다. [웹 검색과 도구](docs/evidence.md)를 사용하면 각각 `webSearches`, `toolCalls`도 포함한다. 서비스는 요청 본문 16 KiB, 인스턴스당 동시 실행 1건, 요청당 120초 제한과 기존 오류 응답을 적용한다.
 
 `go -C custom-harness test ./...`로 도구 왕복, 파일 경계, SSE와 취소, HTTP 계약을 검증할 수 있다. [검색 평가 실행기](../evals/run.py)는 기본적으로 로컬 8081 포트의 `/v1/run`을 호출한다. 이어지는 실습은 [로드맵](docs/roadmap.md)을 참고한다.

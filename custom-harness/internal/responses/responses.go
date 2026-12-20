@@ -12,20 +12,15 @@ import (
 
 const Endpoint = "https://api.openai.com/v1/responses"
 
-type TextConfig struct {
-	Format json.RawMessage `json:"format"`
-}
-
 type Request struct {
-	Text         *TextConfig `json:"text,omitempty"`
-	Model        string      `json:"model"`
-	Instructions string      `json:"instructions,omitempty"`
-	Input        []any       `json:"input"`
-	Tools        []any       `json:"tools,omitempty"`
-	MaxToolCalls int         `json:"max_tool_calls,omitempty"`
-	Include      []string    `json:"include,omitempty"`
-	Stream       bool        `json:"stream"`
-	Store        bool        `json:"store"`
+	Model        string   `json:"model"`
+	Instructions string   `json:"instructions,omitempty"`
+	Input        []any    `json:"input"`
+	Tools        []any    `json:"tools,omitempty"`
+	MaxToolCalls int      `json:"max_tool_calls,omitempty"`
+	Include      []string `json:"include,omitempty"`
+	Stream       bool     `json:"stream"`
+	Store        bool     `json:"store"`
 }
 
 type InputMessage struct {

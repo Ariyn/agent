@@ -1,0 +1,14 @@
+{
+  "id": "C01",
+  "version": 1,
+  "category": "code",
+  "prompt": "검색이나 도구 없이 주어진 정보만 사용해. 다음 Python 함수는 입력 리스트를 직접 변경해. 코드를 실행하지 말고 호출 순서에 따른 결과를 추론해. JSON 객체만 출력하고 키는 first, second, final로 해.\ndef take(xs):\n    return xs.pop(0) if xs else None\nxs = [0]\nfirst = take(xs)\nsecond = take(xs)\nfinal = xs",
+  "grader": {
+    "type": "json",
+    "expected": {
+      "first": 0,
+      "second": null,
+      "final": []
+    }
+  }
+}

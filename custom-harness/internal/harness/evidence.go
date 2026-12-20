@@ -2,201 +2,132 @@ package harness
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
-	"time"
-	"unicode/utf8"
 
 	"custom-harness/internal/responses"
 	"custom-harness/internal/telemetry"
 )
 
-const EvidenceInstructions = " When format permits, cite relevant tool result labels like [S2, S4] beside supported facts. Use only labels prefixed by the harness. Cite web sources by URL. Explain missing evidence. Preserve exact output requirements."
+const maxEntries = 256
 
-type observation struct {
-	ID        string    `json:"id"`
-	Step      int       `json:"step"`
-	Round     int       `json:"round"`
-	Phase     string    `json:"phase"`
-	CallID    string    `json:"call_id,omitempty"`
-	Input     string    `json:"input_hint,omitempty"`
-	Parent    string    `json:"parent_ref,omitempty"`
-	Kind      string    `json:"kind"`
-	Source    string    `json:"source"`
-	At        time.Time `json:"observed_at"`
-	Success   bool      `json:"success"`
-	Truncated bool      `json:"truncated"`
-	Body      string    `json:"body"`
-}
-type evidenceKey struct{}
-type Evidence struct {
-	attempts []attempt
-	executionLog
+type record struct {
+	body      string
+	truncated bool
 }
 
-// One append-only, masked log per job. Never retain full model requests,
-// reasoning, or raw tool arguments. Snapshots can be rebuilt without replay.
+type executionLogKey struct{}
+
+// Keep only successful tool results and the set of observed source URLs.
+// Search metadata cannot consume the capacity reserved for tool results.
 type executionLog struct {
-	records  []observation
-	seen     map[string]bool
-	overflow bool
-	webCount int
-	secrets  []string
+	results       map[string]record
+	sources       map[string]bool
+	retained      int
+	secrets       []string
+	reader, fetch Function
+	needsReader   bool
 }
 
-func CollectEvidence(ctx context.Context, secrets ...string) (context.Context, *Evidence) {
-	e := &Evidence{executionLog: executionLog{seen: map[string]bool{}, secrets: secrets}}
-	return context.WithValue(ctx, evidenceKey{}, e), e
+func WithExecutionLog(ctx context.Context, secrets ...string) context.Context {
+	log := &executionLog{results: make(map[string]record), sources: make(map[string]bool), secrets: secrets}
+	return context.WithValue(ctx, executionLogKey{}, log)
 }
-func evidenceFrom(ctx context.Context) *Evidence {
-	e, _ := ctx.Value(evidenceKey{}).(*Evidence)
-	return e
+
+func logFrom(ctx context.Context) *executionLog {
+	log, _ := ctx.Value(executionLogKey{}).(*executionLog)
+	return log
 }
-func (e *executionLog) add(o observation) {
-	if len(e.records) >= 256 {
-		e.overflow = true
+
+func (e *executionLog) toolOutput(seq int, output string, err error) string {
+	if e == nil {
+		return output
+	}
+	large := len(output) > telemetry.MaxPayloadBytes
+	if err != nil || len(e.results) >= maxEntries || e.retained >= maxLogBytes {
+		if !large {
+			return output
+		}
+		preview, _ := telemetry.MaskPayloadLimit(output, excerptBytes, e.secrets...)
+		return "Partial tool output (not retained; omitted content unknown):\n" + preview
+	}
+	body, cut := telemetry.MaskPayloadLimit(output, min(maxRecordBytes, maxLogBytes-e.retained), e.secrets...)
+	if len(body) == 0 {
+		if large {
+			return "Tool output omitted (no retained bytes)."
+		}
+		return output
+	}
+	id := fmt.Sprintf("S%d", seq)
+	e.results[id] = record{body: body, truncated: cut}
+	e.retained += len(body)
+	if !large {
+		return "[" + id + "]\n" + output
+	}
+	preview, _ := excerpt(body, 0)
+	e.needsReader = true
+	return fmt.Sprintf("[%s] Preview of %d retained bytes (storage truncated: %t). Use evidence_read for retained content only.\n%s", id, len(body), cut, preview)
+}
+
+func (e *executionLog) web(item responses.OutputItem) {
+	if e == nil || len(e.sources) >= maxEntries {
 		return
 	}
-	o.At = time.Now().UTC()
-	o.Body, o.Truncated = telemetry.MaskPayload(o.Body, e.secrets...)
-	o.Source = e.metadata(o.Source)
-	o.CallID = e.metadata(o.CallID)
-	e.records = append(e.records, o)
-}
-func (e *executionLog) metadata(value string) string {
-	if len(value) > 256 {
-		return ""
+	add := func(url string) {
+		if url != "" && len(url) <= 2048 && len(e.sources) < maxEntries && !e.sources[url] && !strings.Contains(url, "[REDACTED]") && telemetry.MaskText(url, e.secrets...) == url {
+			e.sources[url] = true
+		}
 	}
-	return telemetry.MaskText(value, e.secrets...)
-}
-
-func (e *Evidence) origin(s Step) observation {
-	phase := "executor"
-	if len(e.attempts) > 0 {
-		phase = "repair"
-	}
-	return observation{Step: s.Seq, Round: s.Round, Phase: phase, CallID: s.CallID}
-}
-
-// A tool input identifies what was attempted. Only output is an observation.
-func (e *Evidence) recordTool(s Step, args, output string, err error) string {
-	if e == nil {
-		return ""
-	}
-	o := e.origin(s)
-	prefix := "S"
-	if o.Phase == "repair" {
-		prefix = "R"
-	}
-	o.ID = fmt.Sprintf("%s%d", prefix, s.Seq)
-	o.Kind, o.Source, o.Success, o.Body = "tool", s.Tool, err == nil, output
-	var input struct {
-		Path string `json:"path,omitempty"`
-		Ref  string `json:"ref,omitempty"`
-	}
-	if json.Unmarshal([]byte(args), &input) == nil {
-		if s.Server == "web" && s.Tool == "web_fetch" {
-			for _, prior := range e.records {
-				if prior.Kind == "citation" && prior.ID == input.Ref {
-					o.Parent = prior.ID
-					break
-				}
+	switch item.Type {
+	case "web_search_call":
+		if item.Status == "completed" && item.Action != nil {
+			for _, src := range item.Action.Sources {
+				add(src.URL)
 			}
 		}
-		if s.Server == "workspace" && s.Tool == "read_file" && input.Path != "" && len(input.Path) <= 256 {
-			o.Input = telemetry.MaskText(input.Path, e.secrets...)
+	case "message":
+		for _, part := range item.Content {
+			for _, a := range part.Annotations {
+				add(a.URL)
+			}
 		}
 	}
-	e.add(o)
-	return o.ID
 }
 
-func (e *Evidence) web(s Step, item responses.OutputItem) {
-	if e == nil || e.overflow || (item.Type != "web_search_call" && item.Type != "message") {
+// Register optional readers on the next model round, including after MCP refresh.
+// Keep the same closures so refreshing tools cannot reset per-job limits.
+func (e *executionLog) enableReaders(req *responses.Request, registry map[string]Function) {
+	if e == nil {
 		return
 	}
-	if item.ID != "" {
-		if e.seen[item.ID] {
+	install := func(f Function) {
+		name := f.Definition.Name
+		if _, exists := registry[name]; exists {
 			return
 		}
-		e.seen[item.ID] = true
-	}
-	add := func(kind, body string) {
-		e.webCount++
-		o := e.origin(s)
-		o.CallID = item.ID
-		o.ID = fmt.Sprintf("W%d", e.webCount)
-		o.Kind, o.Source, o.Success, o.Body = kind, "web_search", item.Status == "completed", body
-		e.add(o)
-	}
-	if item.Type == "web_search_call" {
-		data, _ := json.Marshal(item.Action)
-		add("search", string(data))
-	}
-	for _, part := range item.Content {
-		for _, a := range part.Annotations {
-			if a.URL != "" {
-				add("citation", a.URL)
-			}
+		registry[name] = f
+		req.Tools = append(req.Tools, f.Definition)
+		if !slices.Contains(req.Include, "reasoning.encrypted_content") {
+			req.Include = append(req.Include, "reasoning.encrypted_content")
 		}
 	}
-}
-
-// Keep metadata for omitted records. Allocate body space to cited tools and
-// other observations from those tools before unrelated records.
-func (e *executionLog) snapshot(answer string) []observation {
-	out := make([]observation, len(e.records))
-	sources := map[string]bool{}
-	cited := func(o observation) bool {
-		if o.Kind != "tool" {
-			return false
+	if e.needsReader {
+		if e.reader.Call == nil {
+			e.reader = e.historyReader()
 		}
-		for rest := answer; ; {
-			_, tail, ok := strings.Cut(rest, o.ID)
-			if !ok {
-				return false
+		install(e.reader)
+	}
+	for _, tool := range req.Tools {
+		if web, ok := tool.(responses.WebSearchTool); ok && web.ExternalWebAccess {
+			if e.fetch.Call == nil {
+				e.fetch = e.webFetch()
 			}
-			if tail == "" || tail[0] < '0' || tail[0] > '9' {
-				return true
+			install(e.fetch)
+			if !slices.Contains(req.Include, "web_search_call.action.sources") {
+				req.Include = append(req.Include, "web_search_call.action.sources")
 			}
-			rest = tail
+			break
 		}
 	}
-	for _, o := range e.records {
-		if cited(o) {
-			sources[o.Source] = true
-		}
-	}
-	remaining := 32 << 10
-	for priority := 0; priority < 6; priority++ {
-		for i, o := range e.records {
-			p := 5
-			if cited(o) {
-				p = 0
-			} else if o.Kind == "tool" && o.Phase == "repair" {
-				p = 1
-			} else if o.Kind == "tool" && sources[o.Source] {
-				p = 2
-			} else if o.Kind == "tool" {
-				p = 3
-			} else if o.Kind == "citation" {
-				p = 4
-			}
-			if p != priority {
-				continue
-			}
-			if len(o.Body) > remaining {
-				end := remaining
-				for end > 0 && !utf8.RuneStart(o.Body[end]) {
-					end--
-				}
-				o.Body = o.Body[:end]
-				o.Truncated = true
-			}
-			remaining -= len(o.Body)
-			out[i] = o
-		}
-	}
-	return out
 }

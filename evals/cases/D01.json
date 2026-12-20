@@ -1,0 +1,13 @@
+{
+  "id": "D01",
+  "version": 1,
+  "category": "data",
+  "prompt": "검색이나 도구 없이 주어진 정보만 사용해. 다음 CSV는 주문 변경 이력이야. 주문마다 가장 큰 rev 한 행만 사용하고 그 상태가 paid인 주문만 집계해. 지역별 합계를 키로 하는 JSON 객체만, 금액은 정수로 반환해.\nid,rev,region,status,amount\nA,2,서울,cancelled,100\nB,1,부산,paid,40\nA,1,서울,paid,100\nC,1,서울,paid,70\nB,2,부산,paid,65\nD,1,서울,paid,20",
+  "grader": {
+    "type": "json",
+    "expected": {
+      "서울": 90,
+      "부산": 65
+    }
+  }
+}

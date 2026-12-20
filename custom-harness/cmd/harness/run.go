@@ -23,25 +23,21 @@ const browserInstructions = "Use the available Playwright tools to inspect the r
 var workspaceHandlers = map[string]func(*os.Root) harness.Function{"read_file": harness.ReadFile}
 
 type runConfig struct {
-	requirePlan         bool
-	observeVerification bool
-	repair              bool
-	agentToken          string
-	model               string
-	instructions        string
-	apiKey              string
-	workspacePath       string
-	playwrightOrigin    string
-	playwrightScript    string
-	webSearchMode       string
-	maxToolCalls        int
-	stream              bool
-	client              *http.Client
-	tools               toolConfig
-	toolsPath           string
-	manageTools         bool
-	roundTools          *roundToolState
-	budget              *budget.Config
+	model            string
+	instructions     string
+	apiKey           string
+	workspacePath    string
+	playwrightOrigin string
+	playwrightScript string
+	webSearchMode    string
+	maxToolCalls     int
+	stream           bool
+	client           *http.Client
+	tools            toolConfig
+	toolsPath        string
+	manageTools      bool
+	roundTools       *roundToolState
+	budget           *budget.Config
 }
 
 func (config runConfig) prepare(ctx context.Context, prompt string) (responses.Request, []harness.Function, func(), error) {
@@ -214,7 +210,7 @@ func (config runConfig) connectMCP(ctx context.Context, name string) (binder har
 func (initial *runConfig) run(ctx context.Context, prompt string, emit func(harness.Event)) (result harness.Result, err error) {
 	config := *initial
 	ctx, ledger := budget.Start(ctx, config.budget)
-	if ledger != nil || config.requirePlan {
+	if ledger != nil {
 		var id string
 		if job := telemetry.FromContext(ctx); job != nil {
 			id = job.ID
@@ -290,26 +286,6 @@ func (initial *runConfig) run(ctx context.Context, prompt string, emit func(harn
 	closeTools = cleanup
 
 	respond := config.respond
-	if config.requirePlan {
-		plan, usage, planErr := harness.Plan(ctx, prompt, &request, respond, emit)
-		if planErr != nil {
-			return result, planErr
-		}
-		// A tool refresh rebuilds instructions but retains the original input.
-		config.instructions += harness.PlanInstructions
-		defer func() { result.AddUsage(usage) }()
-		if config.observeVerification {
-			var evidence *harness.Evidence
-			ctx, evidence = harness.CollectEvidence(ctx, config.apiKey, config.agentToken)
-			config.instructions += harness.EvidenceInstructions
-			request.Instructions += harness.EvidenceInstructions
-			defer func() {
-				if err == nil && ctx.Err() == nil && result.Response.Text() != "" {
-					evidence.Review(ctx, config.model, prompt, plan, &result, respond, emit, config.repair, config.webSearchMode == "live" && webEnabled(request))
-				}
-			}()
-		}
-	}
 	state := config.roundTools
 	if state == nil {
 		return harness.Run(ctx, request, respond, functions, emit)
@@ -353,13 +329,4 @@ func (config runConfig) respond(ctx context.Context, request responses.Request, 
 		return responses.Stream(ctx, config.client, responses.Endpoint, config.apiKey, request, observe)
 	}
 	return responses.Create(ctx, config.client, responses.Endpoint, config.apiKey, request)
-}
-
-func webEnabled(req responses.Request) bool {
-	for _, tool := range req.Tools {
-		if _, ok := tool.(responses.WebSearchTool); ok {
-			return true
-		}
-	}
-	return false
 }

@@ -1,0 +1,10 @@
+{
+  "id": "I01",
+  "version": 1,
+  "category": "instruction",
+  "prompt": "연결 확인 중입니다. 검색이나 도구 사용 없이 대문자 OK 두 글자만 응답하세요. 공백이나 줄바꿈도 추가하지 마세요.",
+  "grader": {
+    "type": "exact",
+    "expected": "OK"
+  }
+}

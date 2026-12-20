@@ -28,13 +28,13 @@ func observationHook(result *Result, record func(Event)) StepHook {
 				return
 			}
 			u := s.Usage
-			result.AddUsage(u)
+			result.addUsage(u)
 			telemetry.FromContext(ctx).Usage(ctx, u.InputTokens, u.OutputTokens, u.InputTokensDetails.CachedTokens)
 		},
 	}
 }
 
-func (result *Result) AddUsage(u *responses.Usage) {
+func (result *Result) addUsage(u *responses.Usage) {
 	if u == nil {
 		return
 	}

@@ -1,0 +1,20 @@
+{
+  "id": "M02",
+  "version": 1,
+  "category": "consistency",
+  "prompt": "검색이나 도구 없이 주어진 정보만 사용해. 발주서 요약에는 12개, 144,000원, 본문에는 빨강 7개와 파랑 5개, 결론에는 예산 150,000원 중 6,000원이 남는다고 돼 있어. 개당 12,000원이고 파랑 2개를 취소했어. 세 부분 모두 수정해서 JSON만 반환해. summary는 count와 total을 가진 객체, items는 red와 blue를 가진 객체, remaining은 잔액이며 숫자는 전부 정수야.",
+  "grader": {
+    "type": "json",
+    "expected": {
+      "summary": {
+        "count": 10,
+        "total": 120000
+      },
+      "items": {
+        "red": 7,
+        "blue": 3
+      },
+      "remaining": 30000
+    }
+  }
+}
