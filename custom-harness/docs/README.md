@@ -6,7 +6,7 @@
 
 [계획과 완료 기준 실험](plan-and-acceptance-experiment.md)은 사전에 생성한 기준으로 Go CLI 검색 결과를 평가한 실행을 기록한다.
 
-작업 완료 판단의 1단계는 HTTP 서버에서 선택적으로 사용할 수 있다. 2단계와 3단계는 구현 전이다.
+HTTP 서버에서 `HARNESS_PLANNER_MODE=required`와 `HARNESS_VERIFIER_MODE=observe`를 함께 설정하면 세 단계를 실행한다. 기본값은 모두 `off`다. 검증 결과는 관측용이며 HTTP 답변을 변경하지 않는다.
 
 1. [최초 요청에서 완료 기준 생성](planner.md) — Planner가 목표, 실행 계획, 완료 기준과 예상 근거를 정의한다.
 2. [최종 답변에서 실행 근거 수집](evidence.md) — Executor가 실행 결과를 선별해 도구 결과와 웹 출처를 주장에 연결한다.

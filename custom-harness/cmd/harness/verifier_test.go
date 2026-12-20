@@ -1,0 +1,113 @@
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"custom-harness/internal/budget"
+	"custom-harness/internal/harness"
+	"custom-harness/internal/httpapi"
+	"custom-harness/internal/responses"
+)
+
+const fixtureVerdict = `{"checks":[{"criterion_id":"AC1","status":"met","refs":["request","answer"],"finding":"6 times 7 is 42","next_action":"","requires_observation":false}],"request_gaps":[]}`
+
+func TestObserveHTTP(t *testing.T) {
+	for _, tc := range []struct {
+		mode, status   string
+		credits, calls int
+	}{
+		{"valid", "verified", 37, 3}, {"invalid", "verification_error", 37, 3}, {"disconnect", "verification_error", 37, 3}, {"credits", "skipped_budget", 36, 2}, {"deadline", "skipped_budget", 60, 2},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			capture, observer := startOTLP(t, "100", "fixture-secret")
+			b, err := budget.Load("../../budget.example.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.Credits = tc.credits
+			timeout := time.Minute
+			if tc.mode == "deadline" {
+				timeout = 4 * time.Second
+				b = nil
+			}
+			config := runConfig{model: "fixture", apiKey: "test", requirePlan: true, observeVerification: true, budget: b, webSearchMode: "disabled"}
+			calls := 0
+			config.client = &http.Client{Transport: modelTransport(func(r *http.Request) (*http.Response, error) {
+				defer r.Body.Close()
+				calls++
+				var req responses.Request
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Fatal(err)
+				}
+				answer := "42"
+				switch calls {
+				case 1:
+					answer = fixturePlan
+				case 2:
+					if !strings.Contains(req.Instructions, harness.EvidenceInstructions) {
+						t.Fatal("missing instructions")
+					}
+				case 3:
+					data, _ := json.Marshal(req.Input)
+					if req.Text == nil || !strings.Contains(string(req.Text.Format), "verification") || req.Stream || req.Store || len(req.Tools) > 0 || len(req.Input) != 1 || !strings.Contains(string(data), "AC1") || !strings.Contains(string(data), "42") || strings.Contains(string(data), "execution_plan") {
+						t.Fatal(string(data))
+					}
+					answer = fixtureVerdict
+					if tc.mode == "invalid" {
+						answer = "{}"
+					}
+					if tc.mode == "disconnect" {
+						return nil, io.ErrUnexpectedEOF
+					}
+				default:
+					t.Fatal("extra model request")
+				}
+				body, _ := json.Marshal(map[string]any{"status": "completed", "output": modelAnswer(answer), "usage": map[string]int{"input_tokens": 11, "output_tokens": 2}})
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
+			})}
+			var status string
+			spent := 0
+			h := observedFixture(t, observer, config, timeout, func(e harness.Event) {
+				if strings.HasPrefix(e.Type, "verification.") {
+					status = e.Status
+				}
+				if e.Budget != nil {
+					spent = e.Budget.Spent
+				}
+			})
+			w := runFixture(h, "6*7", "")
+			if err := observer.Close(); err != nil {
+				t.Fatal(err)
+			}
+			paid := tc.calls
+			if tc.mode == "disconnect" {
+				paid--
+			}
+			var result httpapi.Result
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || result.Response != "42" || result.Usage == nil || result.Usage.InputTokens != 11*paid || capture.sum("harness.model.tokens") != int64(13*paid) || calls != tc.calls || status != tc.status || (b != nil && spent != 1+12*calls) {
+				t.Fatalf("calls %d status %s spent %d body %s", calls, status, spent, w.Body.String())
+			}
+			for _, l := range capture.logs {
+				if field(l.Attributes, "verdict") == tc.status {
+					return
+				}
+			}
+			t.Fatal("missing verification log")
+		})
+	}
+}
+func TestVerifierMode(t *testing.T) {
+	t.Setenv("HARNESS_PLANNER_MODE", "off")
+	for _, mode := range []string{"observe", "required"} {
+		t.Setenv("HARNESS_VERIFIER_MODE", mode)
+		err := run(t.Context(), []string{"-listen", "127.0.0.1:0", "-model", "fixture"}, io.Discard, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "HARNESS_VERIFIER_MODE") {
+			t.Fatal(err)
+		}
+	}
+}

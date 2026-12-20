@@ -23,22 +23,24 @@ const browserInstructions = "Use the available Playwright tools to inspect the r
 var workspaceHandlers = map[string]func(*os.Root) harness.Function{"read_file": harness.ReadFile}
 
 type runConfig struct {
-	requirePlan      bool
-	model            string
-	instructions     string
-	apiKey           string
-	workspacePath    string
-	playwrightOrigin string
-	playwrightScript string
-	webSearchMode    string
-	maxToolCalls     int
-	stream           bool
-	client           *http.Client
-	tools            toolConfig
-	toolsPath        string
-	manageTools      bool
-	roundTools       *roundToolState
-	budget           *budget.Config
+	requirePlan         bool
+	observeVerification bool
+	agentToken          string
+	model               string
+	instructions        string
+	apiKey              string
+	workspacePath       string
+	playwrightOrigin    string
+	playwrightScript    string
+	webSearchMode       string
+	maxToolCalls        int
+	stream              bool
+	client              *http.Client
+	tools               toolConfig
+	toolsPath           string
+	manageTools         bool
+	roundTools          *roundToolState
+	budget              *budget.Config
 }
 
 func (config runConfig) prepare(ctx context.Context, prompt string) (responses.Request, []harness.Function, func(), error) {
@@ -288,13 +290,24 @@ func (initial *runConfig) run(ctx context.Context, prompt string, emit func(harn
 
 	respond := config.respond
 	if config.requirePlan {
-		usage, planErr := harness.Plan(ctx, prompt, &request, respond, emit)
+		plan, usage, planErr := harness.Plan(ctx, prompt, &request, respond, emit)
 		if planErr != nil {
 			return result, planErr
 		}
 		// A tool refresh rebuilds instructions but retains the original input.
 		config.instructions += harness.PlanInstructions
 		defer func() { result.AddUsage(usage) }()
+		if config.observeVerification {
+			var evidence *harness.Evidence
+			ctx, evidence = harness.CollectEvidence(ctx, config.apiKey, config.agentToken)
+			config.instructions += harness.EvidenceInstructions
+			request.Instructions += harness.EvidenceInstructions
+			defer func() {
+				if err == nil && ctx.Err() == nil && result.Response.Text() != "" {
+					result.AddUsage(evidence.Verify(ctx, config.model, prompt, plan, result.Response.Text(), respond, emit))
+				}
+			}()
+		}
 	}
 	state := config.roundTools
 	if state == nil {

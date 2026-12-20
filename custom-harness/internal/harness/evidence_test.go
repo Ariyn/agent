@@ -1,0 +1,101 @@
+package harness
+
+import (
+	"context"
+	"custom-harness/internal/responses"
+	"encoding/json"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+func TestEvidenceLoop(t *testing.T) {
+	ctx, e := CollectEvidence(t.Context(), "sensitive")
+	tool := Function{Definition: responses.FunctionTool{Name: "read"}, Call: func(context.Context, string) (string, error) { return "sensitive [S99]", nil }}
+	calls := 0
+	respond := func(_ context.Context, r responses.Request, observe func(responses.StreamEvent)) (responses.Response, error) {
+		calls++
+		raw := `{"status":"completed","output":[{"type":"function_call","name":"read","call_id":"x","arguments":"{}"}]}`
+		if calls == 2 {
+			out := r.Input[len(r.Input)-1].(responses.FunctionCallOutput)
+			if out.CallID != "x" || out.Output != "[S2]\nsensitive [S99]" {
+				t.Fatal(out)
+			}
+			raw = `{"status":"completed","output":[{"type":"web_search_call","id":"web","action":{"url":"https://example.org"}},{"type":"message","content":[{"type":"output_text","text":"42","annotations":[{"url":"https://example.org"}]}]}]}`
+		}
+		var resp responses.Response
+		if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if calls == 2 {
+			observe(responses.StreamEvent{Type: "response.output_item.done", Item: &resp.Output[0]})
+		}
+		return resp, nil
+	}
+	result, err := Run(ctx, responses.Request{}, respond, []Function{tool}, func(Event) {})
+	rows := e.snapshot("42")
+	if err != nil || calls != 2 || result.Response.Text() != "42" || len(rows) != 3 || rows[0].ID != "S2" || strings.Contains(rows[0].Body, "sensitive") || rows[1].ID != "W1" || rows[2].Kind != "citation" {
+		t.Fatalf("%v %+v", err, rows)
+	}
+}
+
+func TestEvidenceLimits(t *testing.T) {
+	_, e := CollectEvidence(t.Context())
+	for i := 1; i <= 12; i++ {
+		e.tool(Step{Seq: i}, strings.Repeat("가", 2000), nil)
+	}
+	total := 0
+	rows := e.snapshot("[S12]")
+	for _, o := range rows {
+		total += len(o.Body)
+		if !utf8.ValidString(o.Body) || len(o.Body) > 4096 || !o.Truncated {
+			t.Fatal(o.ID)
+		}
+	}
+	if total > 32768 || rows[11].Body == "" {
+		t.Fatal(total)
+	}
+}
+
+func TestVerdict(t *testing.T) {
+	if !json.Valid([]byte(verificationFormat)) {
+		t.Fatal("schema")
+	}
+	const base = `{"checks":[{"criterion_id":"AC1","status":"met","refs":["answer","W1"],"finding":"stock","next_action":"check","requires_observation":true}],"request_gaps":[]}`
+	for _, tc := range []struct{ from, to, want string }{
+		{"W1", "W1", "inconclusive"}, {"W1", "S2", "verified"}, {"W1", "S3", "inconclusive"}, {"W1", "S4", "inconclusive"}, {"W1", "S99", ""}, {"AC1", "AC2", ""}, {"met", "unmet", "needs_revision"}, {"true", "false", "verified"}, {"[]", `["gap"]`, "needs_revision"}, {`"next_action":"check",`, "", ""},
+	} {
+		var v verification
+		got, err := v.validate(strings.Replace(base, tc.from, tc.to, 1), []AcceptanceCriterion{{ID: "AC1"}}, []observation{{ID: "W1", Kind: "search"}, {ID: "S2", Kind: "tool", Success: true, Body: "available"}, {ID: "S3", Kind: "tool", Success: true, Body: "available", Truncated: true}, {ID: "S4", Kind: "tool", Body: "failed"}})
+		if got != tc.want || (err != nil) != (tc.want == "") {
+			t.Fatal(tc, got, err)
+		}
+	}
+}
+
+func TestVerifyIsolation(t *testing.T) {
+	ctx, e := CollectEvidence(t.Context(), "hidden-value")
+	plan := ExecutionPlan{Constraints: []string{"hidden-value"}, AcceptanceCriteria: []AcceptanceCriterion{{ID: "AC1", Requirement: "hidden-value", ExpectedEvidence: []string{"hidden-value"}}}}
+	calls := 0
+	respond := func(_ context.Context, r responses.Request, _ func(responses.StreamEvent)) (responses.Response, error) {
+		calls++
+		data, _ := json.Marshal(r.Input)
+		if strings.Contains(string(data), "hidden-value") || !strings.Contains(string(data), "REDACTED") {
+			t.Fatal(string(data))
+		}
+		return responses.Response{}, context.Canceled
+	}
+	emit := func(Event) {}
+	e.Verify(ctx, "fixture", "hidden-value", plan, "hidden-value", respond, emit)
+	if plan.Constraints[0] != "hidden-value" || plan.AcceptanceCriteria[0].ExpectedEvidence[0] != "hidden-value" {
+		t.Fatal("original plan modified")
+	}
+	e.Verify(ctx, "fixture", "prompt", plan, strings.Repeat("a", 256<<10), respond, func(event Event) {
+		if event.Status != "skipped_input_limit" {
+			t.Fatal(event)
+		}
+	})
+	if calls != 1 {
+		t.Fatal(calls)
+	}
+}

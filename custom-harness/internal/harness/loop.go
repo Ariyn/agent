@@ -281,7 +281,7 @@ func runLoop(ctx context.Context, state *executionState, maxSteps int, respond R
 			request.Input = append(request.Input, responses.FunctionCallOutput{
 				Type:   "function_call_output",
 				CallID: call.CallID,
-				Output: output,
+				Output: evidenceFrom(ctx).tool(toolStep, output, toolErr),
 			})
 			state.pending = state.pending[1:]
 			if len(state.pending) > 0 {
@@ -418,6 +418,7 @@ func runLoop(ctx context.Context, state *executionState, maxSteps int, respond R
 				record(Event{Round: round, Type: "model.text.delta", Delta: event.Delta})
 			case event.Type == "response.output_item.done" && event.Item != nil:
 				if event.Item.ID != "" {
+					evidenceFrom(ctx).web(*event.Item)
 					countSearch(*event.Item)
 				}
 				if ledger != nil && event.Item.Type == "web_search_call" && event.Item.Action != nil {
@@ -447,6 +448,7 @@ func runLoop(ctx context.Context, state *executionState, maxSteps int, respond R
 		}
 		var citations []string
 		for _, item := range response.Output {
+			evidenceFrom(ctx).web(item)
 			countSearch(item)
 			recordSearch(item)
 			for _, content := range item.Content {

@@ -233,3 +233,18 @@ func log(ctx context.Context, event, action string, credits, balance int) {
 		attribute.String("action", action), attribute.Int("credits", credits), attribute.Int("balance", balance),
 	))
 }
+
+// SpendVerification runs only after execution. The final answer no longer
+// needs a reserve, and any actual final request has already been charged.
+func SpendVerification(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if l := From(ctx); l != nil {
+		if l.WebOverrun() || l.remaining()-l.webReserve < l.Weight(ModelRequest) {
+			return ErrCredits
+		}
+		l.charge(ctx, ModelRequest, 1)
+	}
+	return nil
+}

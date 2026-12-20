@@ -214,6 +214,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (err erro
 		default:
 			return errors.New("HARNESS_PLANNER_MODE must be off or required")
 		}
+		switch configValue(dotenv, "HARNESS_VERIFIER_MODE") {
+		case "", "off":
+		case "observe":
+			if !config.requirePlan {
+				return errors.New("HARNESS_VERIFIER_MODE=observe requires HARNESS_PLANNER_MODE=required")
+			}
+			config.observeVerification = true
+			config.agentToken = configValue(dotenv, "AGENT_API_TOKEN")
+		default:
+			return errors.New("HARNESS_VERIFIER_MODE must be off or observe")
+		}
 	}
 	if *dryRun || *listen != "" {
 		config.tools, err = loadTools(toolsPath)

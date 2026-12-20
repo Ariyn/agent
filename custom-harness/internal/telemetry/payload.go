@@ -104,3 +104,13 @@ func truncateText(value string) (string, bool) {
 	}
 	return value, false
 }
+
+// MaskPayload applies the same policy even when telemetry is disabled.
+func MaskPayload(value string, secrets ...string) (string, bool) {
+	return newRedactor(secrets).payload(value)
+}
+
+// MaskText preserves plain text formatting and does not apply log size limits.
+func MaskText(value string, secrets ...string) string {
+	return newRedactor(secrets).text(value)
+}
