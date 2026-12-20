@@ -4,6 +4,8 @@
 
 [실습 로드맵](roadmap.md)은 Go CLI에서 시작해 현재 Codex SDK 서비스와 비교하기까지의 구현 순서와 완료 기준을 제시한다.
 
+[하네스 평가 기준선 설계](../../evals/README.md)는 외부 평가 문제 10개와 반복 측정 및 비교 방법을 정의한다.
+
 [계획과 완료 기준 실험](plan-and-acceptance-experiment.md)은 사전에 생성한 기준으로 Go CLI 검색 결과를 평가한 실행을 기록한다.
 
 HTTP 서버에서 `HARNESS_PLANNER_MODE=required`와 `HARNESS_VERIFIER_MODE=observe`를 함께 설정하면 세 단계를 실행한다. 기본값은 모두 `off`다. 검증 결과는 관측용이며 HTTP 답변을 변경하지 않는다.
