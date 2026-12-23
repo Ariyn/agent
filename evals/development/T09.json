@@ -1,0 +1,18 @@
+{
+  "id": "T09",
+  "version": 1,
+  "category": "file_tasks",
+  "prompt": "plan.json의 목록에서 done.json에 있는 항목을 제외해. 남은 항목은 중복 없이 원래 순서대로 JSON 배열로만 출력해.",
+  "files": {
+    "plan.json": "[\"B\",\"A\",\"C\",\"B\",\"D\"]",
+    "done.json": "[\"A\",\"D\",\"X\"]"
+  },
+  "grader": {
+    "type": "json",
+    "expected": [
+      "B",
+      "C"
+    ]
+  },
+  "min_reads": 2
+}

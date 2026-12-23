@@ -1,0 +1,15 @@
+{
+  "id": "T02",
+  "version": 1,
+  "category": "file_tasks",
+  "prompt": "orders.csv에서 paid 상태인 건만 prices.csv의 단가로 합산해. 금액을 숫자로만 답해.",
+  "files": {
+    "orders.csv": "item,qty,status\nA,3,paid\nB,8,canceled\nB,4,paid",
+    "prices.csv": "item,won\nA,1350\nB,2700"
+  },
+  "grader": {
+    "type": "exact",
+    "expected": "14850"
+  },
+  "min_reads": 2
+}

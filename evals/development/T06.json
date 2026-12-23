@@ -1,0 +1,18 @@
+{
+  "id": "T06",
+  "version": 1,
+  "category": "file_tasks",
+  "prompt": "a.json과 b.json 중 revision이 큰 자료의 enabled와 code만 JSON 객체로 출력해.",
+  "files": {
+    "a.json": "{\"revision\":10,\"enabled\":false,\"code\":\"007\"}",
+    "b.json": "{\"revision\":9,\"enabled\":true,\"code\":\"001\"}"
+  },
+  "grader": {
+    "type": "json",
+    "expected": {
+      "enabled": false,
+      "code": "007"
+    }
+  },
+  "min_reads": 2
+}

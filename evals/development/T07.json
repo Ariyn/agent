@@ -1,0 +1,17 @@
+{
+  "id": "T07",
+  "version": 1,
+  "category": "file_tasks",
+  "prompt": "roster.csv에서 사람별 마지막 행의 상태가 active인 ID를 최초 등장 순서로 JSON 배열로만 출력해.",
+  "files": {
+    "roster.csv": "id,state\n08,inactive\n04,active\n09,active\n04,inactive\n08,active"
+  },
+  "grader": {
+    "type": "json",
+    "expected": [
+      "08",
+      "09"
+    ]
+  },
+  "min_reads": 1
+}

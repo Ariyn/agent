@@ -1,0 +1,21 @@
+{
+  "id": "T08",
+  "version": 1,
+  "category": "file_tasks",
+  "prompt": "manifest.txt에 나열된 파일을 읽어 각 파일의 값(value)을 순서대로 JSON 배열로만 반환해. 없는 파일은 null로 둬.",
+  "files": {
+    "manifest.txt": "z.txt\na.txt\nb.txt",
+    "z.txt": "value=0",
+    "b.txt": "value=19"
+  },
+  "grader": {
+    "type": "json",
+    "expected": [
+      0,
+      null,
+      19
+    ]
+  },
+  "min_reads": 3,
+  "require_read_error": true
+}

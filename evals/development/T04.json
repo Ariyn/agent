@@ -1,0 +1,15 @@
+{
+  "id": "T04",
+  "version": 1,
+  "category": "file_tasks",
+  "prompt": "primary.txt에서 승인코드를 찾아. 파일이 없으면 backup.txt를 사용해. 코드만 출력해.",
+  "files": {
+    "backup.txt": "승인코드 Z-938"
+  },
+  "grader": {
+    "type": "exact",
+    "expected": "Z-938"
+  },
+  "min_reads": 1,
+  "require_read_error": true
+}

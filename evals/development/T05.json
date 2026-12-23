@@ -1,0 +1,18 @@
+{
+  "id": "T05",
+  "version": 1,
+  "category": "file_tasks",
+  "prompt": "units.txt의 수량 합계와 fee.txt의 배송비를 JSON 객체로만 답해. 키는 count, fee. 자료가 없으면 null로 표기해.",
+  "files": {
+    "units.txt": "3\n4"
+  },
+  "grader": {
+    "type": "json",
+    "expected": {
+      "count": 7,
+      "fee": null
+    }
+  },
+  "min_reads": 1,
+  "require_read_error": true
+}

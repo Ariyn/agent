@@ -1,0 +1,20 @@
+{
+  "id": "T10",
+  "version": 1,
+  "category": "file_tasks",
+  "prompt": "start.txt부터 next가 가리키는 파일을 따라가. 같은 파일을 다시 방문하기 직전에 멈춰. 방문한 파일들의 id를 순서대로 JSON 배열로만 출력해.",
+  "files": {
+    "start.txt": "id=4 next=b.txt",
+    "b.txt": "id=7 next=c.txt",
+    "c.txt": "id=1 next=b.txt"
+  },
+  "grader": {
+    "type": "json",
+    "expected": [
+      4,
+      7,
+      1
+    ]
+  },
+  "min_reads": 3
+}

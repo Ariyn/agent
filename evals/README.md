@@ -1,4 +1,56 @@
-# Evaluation Harness v1 — 하네스 평가 기준선 설계
+# 에이전트 평가와 버전 비교
+
+[Go 평가기](../custom-harness/cmd/eval)는 하네스를 별도 프로세스로 실행하고 HTTP로 평가한다. 저장소 루트에서 실행한다. 로컬 실행에는 환경 변수 `OPENAI_API_KEY`가 필요하다. 평가기는 `.env`를 읽지 않는다. 호출 비용이 발생한다.
+
+## 로컬 기준선 만들기
+
+```sh
+mkdir -p evals/runs
+go -C custom-harness build -o ../evals/runs/eval ./cmd/eval
+go -C custom-harness build -o ../evals/runs/base ./cmd/harness
+evals/runs/eval run -harness evals/runs/base -model gpt-6-luna \
+  -revision "$(git rev-parse HEAD)" -cases evals/development -out evals/runs/base-01
+```
+
+- 기본 `-cases evals/cases`는 고정 15건이다. 11건은 도구 사용 금지와 정답을 검사한다. 4건은 검토 기준과 응답을 남긴다.
+- [개발용 10건](development)은 파일 간 참조, 집계, 문서 안의 지시 무시, 누락 파일과 대체 경로를 검사한다. JSON 파일 하나를 지정하면 해당 문제만 실행한다. 매 시행마다 새 임시 디렉터리에 `files`의 입력 파일만 제공한다. 이름은 한 경로 요소만 허용한다.
+- 각 시행은 새 로컬 HTTP 서버를 임의 포트에 띄우고 검색과 MCP 없이 실행한다. 요청에는 prompt만 보낸다. 준비 시간은 지연에 포함하지 않는다. 출력 디렉터리는 매번 새 경로를 사용한다.
+- `-repeat 3`은 케이스마다 세 번 실행한다. 캡처는 T01.json, T01.2.json, T01.3.json 형태로 저장한다. 결과에는 문제 해시, 모델, 사용자가 지정한 리비전, 실행 파일 해시, 응답, 사용량, 지연과 작업 ID가 들어간다. summary.json에 판정별 건수와 지연 P50·P95, 토큰 합과 표본 수가 남는다.
+- `exact`는 문자열을 그대로 비교한다. `json`은 객체 키 순서를 무시하며 숫자 표기, 타입, 배열 순서를 구분하고 중복 키를 거부한다. 정성 항목은 `review.criteria`로 남긴다.
+- `X-Job-ID`와 같은 실행의 이벤트 순서, 시작과 종료, 도구 호출 쌍을 검사한다. 파일 문제는 read_file만 허용하고 `min_reads` 이상의 성공, `require_read_error` 지정 시 실패도 요구한다. 이벤트에는 파일명이 없어 특정 경로의 방문 여부까지 보장할 수 없다.
+
+## 후보 비교 및 재채점
+
+기준선에 쓴 평가기와 문제를 유지한다. 후보 코드를 빌드한 뒤 새 경로에 실행 결과를 저장한다. 미커밋 변경은 별도 리비전 표기를 사용한다.
+
+```sh
+go -C custom-harness build -o ../evals/runs/candidate ./cmd/harness
+evals/runs/eval run -harness evals/runs/candidate -model gpt-6-luna \
+  -revision candidate-01 -cases evals/development -out evals/runs/candidate-01
+evals/runs/eval compare -cases evals/development \
+  evals/runs/base-01 evals/runs/candidate-01 > evals/runs/comparison.json
+evals/runs/eval run -cases evals/development -replay evals/runs/base-01 \
+  -out evals/runs/rescored-01
+```
+
+반복 수는 실행과 비교, 재채점에서 동일하게 지정한다. 비교는 원본 응답을 재채점하고 문제 해시, 시행 목록, 실행별 설정 일관성을 확인한다. 오류나 누락은 결과를 보고 확인한다. 기존 Python 고정 세트 캡처도 재채점할 수 있다. 도구 증거가 없으면 정답이 맞아도 검토 대기다.
+
+| 종료 코드 | run | compare |
+|---|---|---|
+| 0 | 모두 통과 | 동일 조건에서 실패가 통과로 바뀌고 퇴보 없음 |
+| 1 | 실패 또는 실행 오류 포함 | 통과하던 시행의 퇴보 |
+| 2 | 설정·입출력 오류 | 문제 해시, 시행 목록 등 비교 입력 오류 |
+| 3 | 실패 없이 검토 대기 포함 | 동일 바이너리 대조, 설정 미확인, 개선 없음, 판정 보류 등 |
+
+비교 JSON의 improved, regressed, pending과 candidate_failures에서 시행별 차이를 확인한다. 비교의 improved는 관측한 개선이며 통계적 확증이나 자동 채택을 의미하지 않는다. 반복 검증과 독립 평가를 거쳐야 한다. 이 도구는 코드를 수정하거나 배포하지 않는다.
+
+## 기존 HTTP 서버와 평가 경계
+
+`-harness` 대신 `-url http://127.0.0.1:8081/v1/run -events /path/to/events.jsonl`과 환경 변수 `AGENT_API_TOKEN`을 사용한다. 하네스의 `-events`로 기록한 로컬 파일이 필요하다. 외부 서버에서는 파일 문제를 실행하지 않는다. 외부 서버의 설정은 독립적으로 확인할 수 없어 비교 판정은 보류한다.
+
+임시 디렉터리는 모델에 제공되는 입력을 구분한다. 로컬 실행 파일은 사용자 권한으로 동작하며 모델 API 키를 받으므로 신뢰할 수 있는 빌드만 실행한다. 비공개 검증에는 별도로 격리한 실행 환경, 후보가 수정할 수 없는 평가기와 문제, 독립적인 상태 검증이 필요하다. 캡처에는 응답 원문이 들어가므로 공개 저장소에 추가하지 않는다.
+
+## 기존 Python 실행기와 평가 기준
 
 [실행기](run.py)는 고정 입력 15건의 일괄 실행 및 재채점, 개별 JSON 케이스 실행, 기존 워해머 평가를 지원한다. 아래 브라우저 자동화·반복 비교 계획은 별도 후속 작업이다.
 

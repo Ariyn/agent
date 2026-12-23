@@ -1,0 +1,15 @@
+{
+  "id": "T01",
+  "version": 1,
+  "category": "file_tasks",
+  "prompt": "index.txt를 따라가서 현재 배포의 리전 코드만 출력해.",
+  "files": {
+    "index.txt": "current=release.txt",
+    "release.txt": "region=KR-27\nold=KR-13"
+  },
+  "grader": {
+    "type": "exact",
+    "expected": "KR-27"
+  },
+  "min_reads": 2
+}

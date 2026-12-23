@@ -88,7 +88,7 @@ PLAYWRIGHT_BROWSERS_PATH=0 pnpm exec playwright install --only-shell chromium
 pnpm test:browser
 ```
 
-[브라우저 테스트 환경](custom-harness/README.md#playwright와-웹-검색) · [검색 평가 실행기](evals/run.py)
+[브라우저 테스트 환경](custom-harness/README.md#playwright와-웹-검색) · [Go 평가기와 버전 비교](evals/README.md) · [기존 검색 평가 실행기](evals/run.py)
 
 ## 구현 범위와 다음 과제
 
