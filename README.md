@@ -2,7 +2,7 @@
 
 Go로 OpenAI Responses API를 직접 호출하는 HTTP 에이전트입니다. 모델과 도구의 실행 순서, 예산, 재시도, 중단된 작업의 복구를 하네스에서 관리합니다.
 
-[로컬 실행](#로컬-실행) · [하네스 가이드](custom-harness/README.md)
+[내 에이전트 이해하기](custom-harness/docs/understanding-my-agent.md) · [로컬 실행](#로컬-실행) · [하네스 가이드](custom-harness/README.md)
 
 한 실행 루프에서 모델이 직접 응답하거나 필요한 도구를 호출합니다. 도구 결과를 확인한 모델이 후속 작업을 결정하며 새 호출 없이 답하면 종료합니다. HTTP 응답의 `usage`는 실행 중 모델 사용량의 합계입니다.
 

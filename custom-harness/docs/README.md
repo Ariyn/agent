@@ -1,8 +1,10 @@
 # Custom Harness 참고 문서
 
+처음 읽는다면 [내 에이전트 이해하기](understanding-my-agent.md)에서 시작한다. 파일을 읽는 요청 하나로 모델과 Go 코드가 주고받는 데이터, 루프의 종료 조건, 결과를 검증하는 방법을 따라간다.
+
 [Agent Harness Engineering](Agent%20Harness%20Engineering%20-%20Pi,%20Codex%20Core,%20Agents%20API,%20Responses%20API.md)에서 참조한 19개 자료를 요약했다. 각 요약에는 해당 자료의 출처와 자체 하네스에서 확인할 사항을 담았다.
 
-[실습 로드맵](roadmap.md)은 Go CLI에서 시작해 현재 Codex SDK 서비스와 비교하기까지의 구현 순서와 완료 기준을 제시한다.
+[실습 로드맵](roadmap.md)은 Go CLI에서 시작해 당시 Codex SDK 서비스와 비교했던 초기 전환 과정의 기록이다.
 
 [하네스 평가 기준선 설계](../../evals/README.md)는 고정 평가 문제 15개와 반복 측정 및 비교 방법을 정의한다.
 
